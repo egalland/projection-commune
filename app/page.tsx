@@ -8,6 +8,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
+import { PlaybackTimeline } from "./playback-timeline";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -76,10 +77,7 @@ export default function Page() {
   const [reading, setReading] = useState<PlayerReading | null>(null);
   const duration = reading?.duration ?? 0;
   const [clock, setClock] = useState(0);
-  const [scrub, setScrub] = useState<number | null>(null);
-  const scrubRef = useRef<number | null>(null);
-  const scrubbing = useRef(false);
-  const keyboardSeek = useRef<number>(0);
+  const pendingSeek = useRef<{ code: string; key: string; position: number; at: number; playing: boolean } | null>(null);
   const [playlist, setPlaylist] = useState("");
   const [playlistURL, setPlaylistURL] = useState("");
   const [playlistIds, setPlaylistIds] = useState<string[] | null>(null);
@@ -104,6 +102,16 @@ export default function Page() {
   const canControl = room?.canControl ?? false;
   const playing = state?.playback.playing ?? false;
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
+
+  function roomClock(snapshot: Snapshot) {
+    const now = Date.now();
+    const playback = snapshot.state.playback;
+    const seek = pendingSeek.current;
+    if (seek && seek.code === snapshot.code && seek.key === snapshot.state.current?.key) {
+      return seek.position + (seek.playing ? (now - seek.at) * playback.rate / 1000 : 0);
+    }
+    return positionAt(playback, now + offset.current);
+  }
 
   function accept(result: Awaited<ReturnType<typeof request>>) {
     const next = result.snapshot;
@@ -201,17 +209,13 @@ export default function Page() {
     setReading(null);
     setBlocked(false);
     setPlayerError("");
-    setScrub(null);
-    scrubRef.current = null;
-    scrubbing.current = false;
-    window.clearTimeout(keyboardSeek.current);
     ended.current = "";
   }, [current?.key]);
 
   useEffect(() => {
     function tick() {
-      const playback = live.current?.state.playback;
-      if (playback) setClock(positionAt(playback, Date.now() + offset.current));
+      const active = live.current;
+      if (active) setClock(roomClock(active));
     }
     tick();
     const timer = window.setInterval(tick, 300);
@@ -358,17 +362,30 @@ export default function Page() {
   }
 
   function sendPlayback(input: Record<string, unknown>, code: string) {
-    queuedPlayback.current = queuedPlayback.current.then(() =>
+    const sent = queuedPlayback.current.then(() =>
       activeCode.current === code ? send(input) : false,
     );
+    queuedPlayback.current = sent;
+    return sent;
   }
 
   function updatePlayback(position?: number, playing?: boolean) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
     if (!currentRoom?.canControl || !clip) return;
+    const seek = position === undefined ? null : {
+      code: currentRoom.code, key: clip.key, position, at: Date.now(),
+      playing: playing ?? currentRoom.state.playback.playing,
+    };
+    if (seek) {
+      pendingSeek.current = seek;
+      setClock(seek.position);
+    }
     player.current?.command({ position, playing });
-    sendPlayback({ action: "playback", key: clip.key, position, playing }, currentRoom.code);
+    const sent = sendPlayback({ action: "playback", key: clip.key, position, playing }, currentRoom.code);
+    if (seek) void sent.then(() => {
+      if (pendingSeek.current === seek) pendingSeek.current = null;
+    });
   }
 
   function nativePlayback(input: { position: number; playing?: boolean }, base: number) {
@@ -383,13 +400,6 @@ export default function Page() {
     if (!currentRoom?.canControl || !clip || !currentRoom.state.rates.includes(rate)) return;
     if (base === undefined) player.current?.command({ rate });
     sendPlayback({ action: "rate", key: clip.key, rate, base }, currentRoom.code);
-  }
-
-  function commitSeek(position: number) {
-    window.clearTimeout(keyboardSeek.current);
-    updatePlayback(position);
-    setScrub(null);
-    scrubRef.current = null;
   }
 
   async function importPlaylist() {
@@ -445,10 +455,9 @@ export default function Page() {
   }
 
   function adjustClock(by: number) {
-    updatePlayback(Math.min(duration || 43200, Math.max(0, clock + by)));
+    const active = live.current;
+    if (active) updatePlayback(Math.min(duration || 43200, Math.max(0, roomClock(active) + by)));
   }
-
-  const shownClock = Math.min(duration || 43200, scrub ?? clock);
 
   return (
     <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}>
@@ -511,30 +520,11 @@ export default function Page() {
 
               <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
-                <button className="icon-btn skip-ten" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
+                <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
+                <button className="icon-btn skip-ten" type="button" title="Avancer de 10 secondes" aria-label="Avancer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(10)}><RotateCw size={17}/> <small>10</small></button>
                 <button className="icon-btn next-control" type="button" title="Vidéo suivante" aria-label="Vidéo suivante" disabled={!queue.length || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
-                <div className="timeline">
-                  <span>{timecode(shownClock)}</span>
-                  <input aria-label="Position de lecture" aria-valuetext={timecode(shownClock)} type="range" min="0" max={duration || 1} step=".1" value={shownClock} disabled={!current || !duration || !canControl}
-                    style={{ "--progress": `${duration ? shownClock / duration * 100 : 0}%` } as React.CSSProperties}
-                    onChange={(event) => {
-                      const value = Number(event.target.value);
-                      scrubRef.current = value;
-                      setScrub(value);
-                      if (!scrubbing.current) {
-                        window.clearTimeout(keyboardSeek.current);
-                        keyboardSeek.current = window.setTimeout(() => commitSeek(value), 180);
-                      }
-                    }}
-                    onPointerDown={(event) => { scrubbing.current = true; event.currentTarget.setPointerCapture(event.pointerId); }}
-                    onPointerUp={(event) => {
-                      scrubbing.current = false;
-                      if (scrubRef.current !== null) commitSeek(Number(event.currentTarget.value));
-                    }}
-                    onPointerCancel={() => { scrubbing.current = false; scrubRef.current = null; setScrub(null); }}
-                    onBlur={() => { if (scrubRef.current !== null && !scrubbing.current) commitSeek(scrubRef.current); }}/>
-                  <span>{timecode(duration)}</span>
-                </div>
+                <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
+                  disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>
                 <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
                   const active = live.current?.state.playback;
                   if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
