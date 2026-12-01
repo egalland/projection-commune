@@ -2,18 +2,18 @@
 
 import {
   ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
-  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, Maximize, MessageCircle, Pause, Play, Plus,
-  Radio, RotateCw, Send, SkipForward, ThumbsUp, Trash2, Users, Volume2, VolumeX, X, TvMinimalPlay,
+  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, MousePointer2, Pause, Play, Plus,
+  Radio, RotateCw, Send, SkipForward, ThumbsUp, Trash2, Users, X, TvMinimalPlay,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
-import { Player, type PlayerHandle } from "./player";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
+import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
 const codePattern = /^[a-f0-9]{12}$/;
 type Panel = "queue" | "chat" | "history";
-type DialogName = "create" | "join" | "invite";
+type DialogName = "create" | "join" | "invite" | "playlist";
 
 function getToken() {
   const existing = sessionStorage.getItem("projection-session");
@@ -41,7 +41,8 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
   const detail = result && typeof result === "object" && "error" in result && typeof result.error === "string" ? result.error : "";
   if (!response.ok) throw new RoomError(response.status, detail || "La connexion au salon a échoué.");
   const snapshot = result as Snapshot;
-  return { snapshot, offset: snapshot.now - (start + Date.now()) / 2 };
+  const end = Date.now();
+  return { snapshot, offset: snapshot.now - (start + end) / 2, roundTrip: end - start };
 }
 
 function Thumb({ clip }: { clip: Clip }) {
@@ -53,6 +54,7 @@ export default function Page() {
   const live = useRef<Snapshot | null>(null);
   const activeCode = useRef("");
   const offset = useRef(0);
+  const timing = useRef({ latency: Infinity, at: 0 });
   const [online, setOnline] = useState(true);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [pendingCode, setPendingCode] = useState("");
@@ -69,13 +71,22 @@ export default function Page() {
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
-  const [duration, setDuration] = useState(0);
+  const [reading, setReading] = useState<PlayerReading | null>(null);
+  const duration = reading?.duration ?? 0;
   const [clock, setClock] = useState(0);
   const [scrub, setScrub] = useState<number | null>(null);
-  const [volume, setVolume] = useState(70);
+  const scrubRef = useRef<number | null>(null);
+  const scrubbing = useRef(false);
+  const keyboardSeek = useRef<number>(0);
+  const [playlist, setPlaylist] = useState("");
+  const [playlistURL, setPlaylistURL] = useState("");
+  const [playlistIds, setPlaylistIds] = useState<string[] | null>(null);
+  const [showCursors, setShowCursors] = useState(false);
+  const cursorSent = useRef({ at: 0, visible: false });
+  const queuedPlayback = useRef(Promise.resolve(true));
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
-  const stage = useRef<HTMLElement>(null);
+
   const modal = useRef<HTMLDialogElement>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
   const sessionAction = useRef(false);
@@ -95,7 +106,11 @@ export default function Page() {
     const next = result.snapshot;
     if (activeCode.current !== next.code) return;
     if (live.current && (next.version < live.current.version || (next.version === live.current.version && next.now < live.current.now))) return;
-    offset.current = result.offset;
+    const now = Date.now();
+    if (result.roundTrip <= timing.current.latency + 15 || now - timing.current.at > 12000) {
+      timing.current = { latency: result.roundTrip, at: now };
+      offset.current = result.offset;
+    }
     live.current = next;
     setRoom(next);
     setOnline(true);
@@ -105,6 +120,7 @@ export default function Page() {
     const code = result.snapshot.code;
     activeCode.current = code;
     live.current = null;
+    timing.current = { latency: Infinity, at: 0 };
     window.history.replaceState(null, "", `/?salon=${code}`);
     setPendingCode(code);
     accept(result);
@@ -113,6 +129,7 @@ export default function Page() {
 
   useEffect(() => {
     setName(localStorage.getItem(savedNameKey) || "");
+    setShowCursors(localStorage.getItem("projection-cursors") === "on");
     const params = new URLSearchParams(location.search);
     const code = params.get("salon") || "";
     if (!codePattern.test(code)) return;
@@ -155,20 +172,29 @@ export default function Page() {
       }).finally(() => { fetching = false; });
     }
     tick();
-    const timer = window.setInterval(tick, 1600);
-    document.addEventListener("visibilitychange", tick);
+    let timer: number;
+    function schedule() {
+      window.clearInterval(timer);
+      if (!document.hidden) tick();
+      timer = window.setInterval(tick, document.hidden ? 2100 : 650);
+    }
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
     return () => {
       active = false;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", schedule);
     };
   }, [room?.code]);
 
   useEffect(() => {
-    setDuration(0);
+    setReading(null);
     setBlocked(false);
     setPlayerError("");
     setScrub(null);
+    scrubRef.current = null;
+    scrubbing.current = false;
+    window.clearTimeout(keyboardSeek.current);
     ended.current = "";
   }, [current?.key]);
 
@@ -200,6 +226,11 @@ export default function Page() {
 
   function openDialog(next: DialogName) {
     setDialogError("");
+    if (next === "playlist") {
+      setPlaylistURL(playlistLink(url) ? url : "");
+      setPlaylist("");
+      setPlaylistIds(null);
+    }
     setDialog(next);
   }
 
@@ -219,7 +250,8 @@ export default function Page() {
         : await request(pendingCode, { action: "join", name });
       localStorage.setItem(savedNameKey, name.trim());
       enter(result);
-      if (videoLink(url) && joinNotice.current) {
+      if (playlistLink(url) && joinNotice.current) openDialog("playlist");
+      else if (videoLink(url) && joinNotice.current) {
         const added = await request(result.snapshot.code, { action: "add", url });
         accept(added);
         setUrl("");
@@ -250,6 +282,13 @@ export default function Page() {
   async function addVideo(event: FormEvent) {
     event.preventDefault();
     if (adding) return;
+    if (playlistLink(url)) {
+      if (!room) {
+        joinNotice.current = true;
+        openDialog("create");
+      } else openDialog("playlist");
+      return;
+    }
     if (!videoLink(url)) {
       setNotice("Colle un lien vers une vidéo YouTube.");
       return;
@@ -278,13 +317,90 @@ export default function Page() {
     setSending(false);
   }
 
-  function updatePlayback(position?: number, playOverride?: boolean) {
+  function sendPlayback(input: Record<string, unknown>, code: string) {
+    queuedPlayback.current = queuedPlayback.current.then(() =>
+      activeCode.current === code ? send(input) : false,
+    );
+  }
+
+  function updatePlayback(position?: number, playing?: boolean) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
     if (!currentRoom?.canControl || !clip) return;
-    const nextPlaying = playOverride ?? currentRoom.state.playback.playing;
-    player.current?.sync(position, nextPlaying);
-    void send({ action: "playback", key: clip.key, position, playing: nextPlaying });
+    player.current?.command({ position, playing });
+    sendPlayback({ action: "playback", key: clip.key, position, playing }, currentRoom.code);
+  }
+
+  function nativePlayback(input: { position: number; playing?: boolean }, base: number) {
+    const currentRoom = live.current;
+    if (!currentRoom?.canControl || !currentRoom.state.current) return;
+    sendPlayback({ action: "playback", key: currentRoom.state.current.key, base, ...input }, currentRoom.code);
+  }
+
+  function changeRate(rate: number, native = false) {
+    const currentRoom = live.current;
+    const clip = currentRoom?.state.current;
+    if (!currentRoom?.canControl || !clip || !currentRoom.state.rates.includes(rate)) return;
+    if (!native) player.current?.command({ rate });
+    sendPlayback({ action: "rate", key: clip.key, rate }, currentRoom.code);
+  }
+
+  function commitSeek(position: number) {
+    window.clearTimeout(keyboardSeek.current);
+    updatePlayback(position);
+    setScrub(null);
+    scrubRef.current = null;
+  }
+
+  function cursorRequest(code: string, data: { x: number; y: number } | { hidden: true }) {
+    void fetch(`/api/rooms/${code}`, {
+      method: "POST",
+      headers: { "X-Projection-Session": getToken(), "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "cursor", ...data }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function clearCursor() {
+    if (!activeCode.current || !cursorSent.current.visible) return;
+    cursorSent.current = { at: 0, visible: false };
+    cursorRequest(activeCode.current, { hidden: true });
+  }
+
+  function moveCursor(event: PointerEvent<HTMLElement>) {
+    if (!activeCode.current || dialog || event.pointerType !== "mouse") return;
+    const now = Date.now();
+    if (now - cursorSent.current.at < 280) return;
+    const area = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - area.left) / area.width;
+    const y = (event.clientY - area.top) / area.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    cursorSent.current = { at: now, visible: true };
+    cursorRequest(activeCode.current, { x, y });
+  }
+
+  function toggleCursors(enabled: boolean) {
+    setShowCursors(enabled);
+    localStorage.setItem("projection-cursors", enabled ? "on" : "off");
+  }
+
+  async function importPlaylist() {
+    if (!playlistIds?.length || busy) return;
+    const count = Math.min(playlistIds.length, 50 - queue.length + Number(!current && canControl));
+    if (!count) {
+      setDialogError("La file contient déjà 50 vidéos.");
+      return;
+    }
+    setBusy(true);
+    setDialogError("");
+    const ok = await send({ action: "playlist", ids: playlistIds.slice(0, count) });
+    setBusy(false);
+    if (ok) {
+      setPanel("queue");
+      setDialog(null);
+      if (playlistLink(url)) setUrl("");
+      setNotice(count === 1 ? "1 vidéo importée" : `${count} vidéos importées`);
+    } else setDialogError("Impossible d’ajouter la playlist. Réessaie.");
   }
 
   function onEnded(length: number) {
@@ -295,7 +411,7 @@ export default function Page() {
     const signature = `${clip.key}-${playback.changed}`;
     if (ended.current === signature) return;
     ended.current = signature;
-    void send({ action: "end", key: clip.key, changed: playback.changed, duration: length });
+    void send({ action: "end", key: clip.key, changed: playback.changed, duration: length }).then((ok) => { if (!ok) ended.current = ""; });
   }
 
   async function copyInvite() {
@@ -311,6 +427,7 @@ export default function Page() {
   }
 
   function leave() {
+    clearCursor();
     const code = activeCode.current;
     activeCode.current = "";
     live.current = null;
@@ -324,12 +441,6 @@ export default function Page() {
 
   function adjustClock(by: number) {
     updatePlayback(Math.min(duration || 43200, Math.max(0, clock + by)));
-  }
-
-  function fullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else if (stage.current?.requestFullscreen) void stage.current.requestFullscreen().catch(() => setNotice("Plein écran indisponible sur ce navigateur."));
-    else setNotice("Plein écran indisponible sur ce navigateur.");
   }
 
   const shownClock = Math.min(duration || 43200, scrub ?? clock);
@@ -354,7 +465,10 @@ export default function Page() {
         </div>
       </header>
 
-      <main className="shell">
+      <main className="shell room-surface" onPointerMove={moveCursor} onPointerLeave={clearCursor}>
+        {room && showCursors && <div className="room-cursors" aria-hidden="true">
+          {room.cursors.map((cursor) => <span className="room-cursor" key={cursor.id} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%` }}><MousePointer2 size={19}/><b>{cursor.name}</b></span>)}
+        </div>}
         <section className="room-heading">
           <div>
             <div className="eyebrow"><Radio size={16}/> <span>{room ? "SALON DE PROJECTION" : "REGARDER ENSEMBLE"}</span></div>
@@ -367,12 +481,14 @@ export default function Page() {
 
         <div className="layout">
           <div className="main-column">
-            <section ref={stage} className="player-card" aria-label="Lecteur du salon">
+            <section className="player-card" aria-label="Lecteur du salon">
               <div className="stage">
                 {current ? <>
-                  <Player key={current.key} ref={player} id={current.id} playback={state!.playback} offset={offset.current} volume={volume}
-                    onDuration={(value) => { if (value > 0) setDuration(value); }} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}/>
-                  {blocked && !playerError && <button className="button primary enable" onClick={() => player.current?.sync(undefined, true)}><Play size={18}/> Activer le lecteur</button>}
+                  <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
+                    onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
+                    onNativePlayback={nativePlayback} onNativeRate={(rate) => changeRate(rate, true)}
+                    onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>
+                  {blocked && playing && !playerError && <button className="button primary enable" onClick={() => player.current?.command({ playing: true })}><Play size={18}/> Activer le lecteur</button>}
                   {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture intégrée indisponible</b><span>{playerError}</span><a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a></div>}
                 </> : <div className="empty-stage">
                   <div className="stage-grid"/>
@@ -392,17 +508,43 @@ export default function Page() {
                 <button className="icon-btn next-control" type="button" title="Vidéo suivante" aria-label="Vidéo suivante" disabled={!queue.length || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
                 <div className="timeline">
                   <span>{timecode(shownClock)}</span>
-                  <input aria-label="Position de lecture" type="range" min="0" max={duration || 1} step=".25" value={shownClock} disabled={!current || !duration || !canControl}
+                  <input aria-label="Position de lecture" aria-valuetext={timecode(shownClock)} type="range" min="0" max={duration || 1} step=".1" value={shownClock} disabled={!current || !duration || !canControl}
                     style={{ "--progress": `${duration ? shownClock / duration * 100 : 0}%` } as React.CSSProperties}
-                    onChange={(event) => setScrub(Number(event.target.value))}
-                    onPointerUp={(event) => { updatePlayback(Number(event.currentTarget.value)); setScrub(null); }}
-                    onPointerCancel={() => setScrub(null)}
-                    onKeyUp={(event) => { if (scrub !== null && ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) { updatePlayback(scrub); setScrub(null); } }}/>
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      scrubRef.current = value;
+                      setScrub(value);
+                      if (!scrubbing.current) {
+                        window.clearTimeout(keyboardSeek.current);
+                        keyboardSeek.current = window.setTimeout(() => commitSeek(value), 180);
+                      }
+                    }}
+                    onPointerDown={(event) => { scrubbing.current = true; event.currentTarget.setPointerCapture(event.pointerId); }}
+                    onPointerUp={(event) => {
+                      scrubbing.current = false;
+                      if (scrubRef.current !== null) commitSeek(Number(event.currentTarget.value));
+                    }}
+                    onPointerCancel={() => { scrubbing.current = false; scrubRef.current = null; setScrub(null); }}
+                    onBlur={() => { if (scrubRef.current !== null && !scrubbing.current) commitSeek(scrubRef.current); }}/>
                   <span>{timecode(duration)}</span>
                 </div>
-                <button className="icon-btn" type="button" title={volume ? "Couper le son" : "Rétablir le son"} aria-label={volume ? "Couper le son" : "Rétablir le son"} onClick={() => setVolume(volume ? 0 : 70)} disabled={!current}>{volume ? <Volume2 size={19}/> : <VolumeX size={19}/>}</button>
-                <button className="icon-btn expand" type="button" title="Plein écran" aria-label="Plein écran" onClick={fullscreen} disabled={!current}><Maximize size={18}/></button>
+                <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
+                  const active = live.current?.state.playback;
+                  if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
+                }}><RotateCw size={17}/></button>
               </div>
+              {current && <div className="player-details">
+                <label className="rate-control"><span>Vitesse du salon</span>
+                  <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2}
+                    onChange={(event) => changeRate(Number(event.target.value))}>
+                    {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
+                  </select>
+                </label>
+                {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
+                  title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
+                  {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
+                </span>}
+              </div>}
             </section>
 
             {current && <section className="now-playing">
@@ -415,7 +557,8 @@ export default function Page() {
 
             <form className="add-video" onSubmit={addVideo}>
               <label htmlFor="video-url"><Link2 size={18}/> Ajouter une vidéo</label>
-              <div className="add-row"><input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Colle un lien YouTube" maxLength={1024} required/><button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button></div>
+              <div className="add-row"><input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube ou playlist" maxLength={1024} required/><button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button></div>
+              {room && <button type="button" className="text-button" onClick={() => openDialog("playlist")}><ListMusic size={15}/> Importer une playlist</button>}
               {!room && <button type="button" className="text-button" onClick={() => { setUrl(example); document.getElementById("video-url")?.focus(); }}>Essayer avec une vidéo d’exemple <ChevronRight size={15}/></button>}
             </form>
           </div>
@@ -476,6 +619,9 @@ export default function Page() {
                   : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
               </div>
             </div>
+            {room && <div className="settings-card cursor-setting"><div className="settings-icon"><MousePointer2 size={19}/></div>
+              <label><span>Curseurs des participants</span><input type="checkbox" role="switch" checked={showCursors} onChange={(event) => toggleCursors(event.target.checked)}/></label>
+            </div>}
           </aside>
         </div>
       </main>
@@ -483,16 +629,32 @@ export default function Page() {
       <footer className="shell footer"><span><Clapperboard size={17}/> Projection commune</span><span>Lecteur officiel YouTube</span></footer>
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 
-      <dialog ref={modal} className="dialog" onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }} onClick={(event) => { if (event.target === event.currentTarget && !busy) { setDialog(null); joinNotice.current = false; } }}>
+      <dialog ref={modal} className={dialog === "playlist" ? "dialog playlist-dialog" : "dialog"} onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }} onClick={(event) => { if (event.target === event.currentTarget && !busy) { setDialog(null); joinNotice.current = false; } }}>
         {dialog && <div className="dialog-inner">
           <button type="button" className="icon-btn close-dialog" aria-label="Fermer" disabled={busy} onClick={() => { setDialog(null); joinNotice.current = false; }}><X size={20}/></button>
-          <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : <Clapperboard size={24}/>}</div>
-          <h2>{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : "Créer un salon"}</h2>
+          <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : <Clapperboard size={24}/>}</div>
+          <h2>{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : "Créer un salon"}</h2>
           {dialog === "invite" ? <>
             <p>Partage ce lien avec les personnes qui ont accès au site.</p>
             <label htmlFor="share-url">Lien d’invitation</label>
             <div className="add-row"><input id="share-url" readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}/><button type="button" className="button primary" onClick={copyInvite}>{copied ? <Check size={18}/> : <Copy size={18}/>} {copied ? "Copié" : "Copier"}</button></div>
             <p className="invite-code">Code du salon <b>{room?.code}</b></p>
+          </> : dialog === "playlist" ? <>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              const id = playlistLink(playlistURL);
+              setDialogError(id ? "" : "Colle un lien vers une playlist YouTube.");
+              if (id && id !== playlist) { setPlaylistIds(null); setPlaylist(id); }
+            }}>
+              <label>Lien de la playlist<div className="add-row"><input required value={playlistURL}
+                onChange={(event) => { setPlaylistURL(event.target.value); setPlaylist(""); setPlaylistIds(null); setDialogError(""); }}
+                placeholder="Colle le lien de la playlist" maxLength={1024}/><button type="submit" className="button secondary">Charger</button></div></label>
+            </form>
+            {playlist && <PlaylistPreview key={playlist} id={playlist} onLoad={setPlaylistIds} onError={setDialogError}/>}
+            {playlist && !playlistIds && !dialogError && <p role="status">Lecture de la playlist…</p>}
+            {playlistIds && <p role="status">{playlistIds.length} {playlistIds.length === 1 ? "vidéo trouvée" : "vidéos trouvées"}. {Math.min(playlistIds.length, 50 - queue.length + Number(!current && canControl))} peuvent être ajoutées.</p>}
+            {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
+            <button type="button" className="button primary" disabled={!playlistIds?.length || busy} onClick={() => void importPlaylist()}>{busy ? "Import…" : "Ajouter à la file"}</button>
           </> : <form onSubmit={submitRoom}>
             {dialog === "join" && <label>Lien ou code du salon<input required value={pendingCode} onChange={(event) => { const value = event.target.value.trim(); try { setPendingCode(new URL(value).searchParams.get("salon") || value); } catch { setPendingCode(value.toLowerCase()); } }} placeholder="Colle le lien d’invitation" maxLength={250}/></label>}
             {dialog === "create" && <label>Nom du salon<input value={roomTitle} maxLength={60} onChange={(event) => setRoomTitle(event.target.value)} placeholder="Mon salon"/></label>}

@@ -13,6 +13,9 @@ export const members = sqliteTable("members", {
   token: text().notNull(),
   name: text().notNull(),
   seenAt: integer("seen_at").notNull(),
+  cursorX: integer("cursor_x"),
+  cursorY: integer("cursor_y"),
+  cursorAt: integer("cursor_at"),
 }, (table) => [
   primaryKey({ columns: [table.code, table.token] }),
   index("members_presence").on(table.code, table.seenAt),

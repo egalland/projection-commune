@@ -1,4 +1,4 @@
-import { fail, getRoom, readInput, sessionToken, updateRoom } from "@/lib/rooms";
+import { fail, getRoom, publishCursor, readInput, sessionToken, updateRoom } from "@/lib/rooms";
 
 type Context = { params: Promise<{ code: string }> };
 const headers = { "Cache-Control": "no-store" };
@@ -16,7 +16,12 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const { code } = await params;
     const input = await readInput(request);
-    return Response.json(await updateRoom(code, sessionToken(request), input), { headers });
+    const token = sessionToken(request);
+    if (input.action === "cursor") {
+      await publishCursor(code, token, input);
+      return new Response(null, { status: 204, headers });
+    }
+    return Response.json(await updateRoom(code, token, input), { headers });
   } catch (error) {
     return fail(error);
   }

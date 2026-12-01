@@ -1,7 +1,7 @@
-import { and, desc, eq, gt, lt, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
-import { positionAt, reactions, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
+import { availableRates, positionAt, reactions, videoId, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
 
 class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -50,14 +50,33 @@ async function roomRow(code: string) {
   return row;
 }
 
+function parseState(raw: string): Salon {
+  const state: Salon = JSON.parse(raw);
+  state.playback.rate ??= 1;
+  state.rates ??= [1];
+  state.preferredRate ??= 1;
+  return state;
+}
+
 async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Snapshot> {
   const now = Date.now();
-  const people = await getDb().select({ name: members.name, token: members.token })
+  const people = await getDb().select({
+    name: members.name, token: members.token,
+    cursorX: members.cursorX, cursorY: members.cursorY, cursorAt: members.cursorAt,
+  })
     .from(members).where(and(eq(members.code, room.code), or(gt(members.seenAt, now - presenceWindow), eq(members.token, token))))
     .orderBy(desc(members.seenAt)).limit(50);
   const own = people.find((person) => person.token === token);
   if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
   const host = room.host === token;
+  const cursors = await Promise.all(people.flatMap((person) => {
+    if (person.token === token || !person.cursorAt || person.cursorAt <= now - 2400
+      || person.cursorX === null || person.cursorY === null) return [];
+    const { name, cursorX, cursorY } = person;
+    return [crypto.subtle.digest("SHA-256", new TextEncoder().encode(person.token)).then((digest) => ({
+      id: Array.from(new Uint8Array(digest.slice(0, 8)), (byte) => byte.toString(16).padStart(2, "0")).join(""), name, x: cursorX / 10000, y: cursorY / 10000,
+    }))];
+  }));
   const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
   return {
     code: room.code, now: Date.now(), version: room.version, host,
@@ -65,6 +84,7 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
     people: people.filter((person) => person.token === token || Boolean(person.name)).map((person) => ({
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
+    cursors,
     voted: state.queue.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
     state: {
       ...state,
@@ -84,8 +104,8 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
   const now = Date.now();
   const code = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const state: Salon = {
-    title, current: null, playback: { position: 0, playing: false, changed: now },
-    queue: [], history: [], messages: [], reactions: [], control: "all",
+    title, current: null, playback: { position: 0, playing: false, changed: now, rate: 1 },
+    queue: [], history: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
   };
   const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now };
   await db.batch([
@@ -98,7 +118,7 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
 
 export async function getRoom(code: string, token: string) {
   const room = await roomRow(code);
-  const state: Salon = JSON.parse(room.state);
+  const state = parseState(room.state);
   return snapshot(room, token, state);
 }
 
@@ -119,16 +139,21 @@ async function clipFor(input: unknown, name: string): Promise<Clip> {
   return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
 }
 
+function newClip(id: string, name: string): Clip {
+  return { id, key: crypto.randomUUID(), title: `Vidéo YouTube · ${id}`, start: 0, by: name, votes: [] };
+}
+
 function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
   if (state.current) state.history = [state.current, ...state.history].slice(0, 24);
   state.current = clip;
-  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now };
+  state.rates = [1];
+  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now, rate: 1 };
 }
 
 function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean, clip?: Clip) {
-  const now = Date.now();
+  const now = Math.max(Date.now(), state.playback.changed + 1);
   const canControl = host || state.control === "all";
-  const requiresControl = ["playback", "next", "take", "move", "remove", "end"].includes(String(input.action));
+  const requiresControl = ["playback", "rate", "next", "take", "move", "remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const index = state.queue.findIndex((entry) => entry.key === input.key);
   switch (input.action) {
@@ -140,9 +165,50 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
         state.queue.push(clip);
       }
       break;
+    case "playlist": {
+      if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 50
+        || !input.ids.every((id) => typeof id === "string" && videoId.test(id))) {
+        throw new RequestError(400, "La playlist n’a pas pu être lue.");
+      }
+      const free = 50 - state.queue.length + Number(!state.current && canControl);
+      if (!free) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+      const clips = input.ids.slice(0, free).map((id: string) => newClip(id, name));
+      if (!state.current && canControl) loadClip(state, clips.shift()!, now, false);
+      state.queue.push(...clips);
+      break;
+    }
+    case "video-info": {
+      if (!state.current || state.current.key !== input.key) return false;
+      const title = label(input.title, 160);
+      let changed = false;
+      if (title && state.current.title === `Vidéo YouTube · ${state.current.id}`) {
+        state.current.title = title;
+        changed = true;
+      }
+      const rates = availableRates(input.rates);
+      if (input.ratesReady === true && rates.join() !== state.rates.join()
+        && (host || state.rates.length === 1 && rates.length > 1)) {
+        state.rates = rates;
+        const rate = rates.includes(state.preferredRate) ? state.preferredRate : 1;
+        if (rate !== state.playback.rate) {
+          state.playback = { ...state.playback, position: positionAt(state.playback, now), changed: now, rate };
+        }
+        changed = true;
+      }
+      return changed;
+    }
+    case "rate": {
+      if (!state.current || state.current.key !== input.key || typeof input.rate !== "number" || !state.rates.includes(input.rate)) return false;
+      if (state.playback.rate === input.rate && state.preferredRate === input.rate) return false;
+      state.preferredRate = input.rate;
+      state.playback = { ...state.playback, position: positionAt(state.playback, now), changed: now, rate: input.rate };
+      break;
+    }
     case "playback":
       if (!state.current || state.current.key !== input.key) return false;
+      if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
       state.playback = {
+        rate: state.playback.rate,
         changed: now,
         position: typeof input.position === "number" && Number.isFinite(input.position)
           ? Math.min(43200, Math.max(0, input.position))
@@ -154,7 +220,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (!state.current || state.current.key !== input.key || !state.playback.playing || state.playback.changed !== input.changed) return false;
       if (!state.queue.length) {
         const duration = typeof input.duration === "number" && Number.isFinite(input.duration) ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
-        state.playback = { changed: now, position: duration, playing: false };
+        state.playback = { ...state.playback, changed: now, position: duration, playing: false };
         return true;
       }
     // Falls through to advance the current video.
@@ -224,14 +290,14 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     .where(and(eq(members.code, code), eq(members.token, token))).get();
   if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
   if (input.action === "leave" || input.action === "presence") {
-    await db.update(members).set({ seenAt: input.action === "leave" ? 0 : Date.now() })
+    await db.update(members).set(input.action === "leave" ? { seenAt: 0, cursorAt: null } : { seenAt: Date.now() })
       .where(and(eq(members.code, code), eq(members.token, token)));
     return getRoom(code, token);
   }
   const clip = input.action === "add" ? await clipFor(input.url, own.name) : undefined;
   for (let attempt = 0; attempt < 6; attempt++) {
     const latest = attempt === 0 ? room : await roomRow(code);
-    const state: Salon = JSON.parse(latest.state);
+    const state = parseState(latest.state);
     if (!apply(state, input, token, own.name, latest.host === token, clip)) return snapshot(latest, token, state);
     const version = latest.version + 1;
     const write = await db.update(rooms).set({ version, state: JSON.stringify(state), updatedAt: Date.now() })
@@ -239,4 +305,20 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     if (write) return snapshot({ ...latest, version }, token, state);
   }
   throw new RequestError(409, "Plusieurs actions ont eu lieu en même temps. Réessaie.");
+}
+
+export async function publishCursor(code: string, token: string, input: Record<string, unknown>) {
+  if (!/^[a-f0-9]{12}$/.test(code)) throw new RequestError(404, "Ce salon est introuvable.");
+  const x = input.x;
+  const y = input.y;
+  const visible = typeof x === "number" && typeof y === "number" && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+  const now = Date.now();
+  await getDb().update(members).set({
+    cursorX: visible ? Math.round(x * 10000) : null,
+    cursorY: visible ? Math.round(y * 10000) : null,
+    cursorAt: visible ? now : null,
+    seenAt: now,
+  }).where(and(eq(members.code, code), eq(members.token, token),
+    or(lt(members.cursorAt, now - 200), input.hidden === true ? gt(members.cursorAt, 0) : undefined, isNull(members.cursorAt)),
+  ));
 }

@@ -1,5 +1,5 @@
 export type Clip = { key: string; id: string; title: string; start: number; by: string; votes: string[] };
-export type Playback = { position: number; playing: boolean; changed: number };
+export type Playback = { position: number; playing: boolean; changed: number; rate: number };
 export type Conversation = { id: string; author: string; body: string; at: number; mark?: { key: string; position: number } };
 export type Reaction = { id: string; emoji: string; author: string; at: number };
 export type Salon = {
@@ -11,6 +11,8 @@ export type Salon = {
   messages: Conversation[];
   reactions: Reaction[];
   control: "all" | "host";
+  preferredRate: number;
+  rates: number[];
 };
 export type Snapshot = {
   code: string;
@@ -20,8 +22,39 @@ export type Snapshot = {
   canControl: boolean;
   people: { name: string; host: boolean; me: boolean }[];
   voted: string[];
+  cursors: { id: string; name: string; x: number; y: number }[];
   state: Salon;
 };
+
+export const videoId = /^[A-Za-z0-9_-]{11}$/;
+
+function youtubeURL(input: string) {
+  try {
+    const clean = input.trim();
+    const url = new URL(/^https?:\/\//i.test(clean) ? clean : `https://${clean}`);
+    const host = url.hostname.toLowerCase();
+    if (["youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"].includes(host)) return url;
+  } catch {
+    // Invalid URL.
+  }
+  return null;
+}
+
+export function playlistLink(input: string) {
+  const id = youtubeURL(input)?.searchParams.get("list");
+  return id && /^(?:PL|UU|OLAK5uy_|FL|LL)[A-Za-z0-9_-]{8,90}$/.test(id) ? id : null;
+}
+
+export function availableRates(values: unknown) {
+  if (!Array.isArray(values)) return [1];
+  return [...new Set([1, ...values.filter((value): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0.1 && value <= 2,
+  )])].sort((a, b) => a - b).slice(0, 20);
+}
+
+export function playbackRateLabel(value: number) {
+  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: 3 })}×`;
+}
 
 export const reactions = ["❤️", "😂", "🔥", "👏", "😮"];
 
@@ -49,7 +82,7 @@ export function videoLink(input: string): { id: string; start: number } | null {
 }
 
 export function positionAt(playback: Playback, now: number) {
-  return playback.position + (playback.playing ? Math.max(0, now - playback.changed) / 1000 : 0);
+  return playback.position + (playback.playing ? Math.max(0, now - playback.changed) / 1000 * (playback.rate || 1) : 0);
 }
 
 export function timecode(seconds: number) {
