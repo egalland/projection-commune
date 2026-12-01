@@ -1,4 +1,4 @@
-import type { EffectKind, SignalZone } from "@/lib/room-signals";
+import type { CursorAnimation, CursorSkin, EffectKind, SignalZone } from "@/lib/room-signals";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const rooms = sqliteTable("rooms", {
@@ -23,6 +23,8 @@ export const members = sqliteTable("members", {
   cursorSeq: integer("cursor_seq"),
   cursorId: text("cursor_id"),
   cursorShared: integer("cursor_shared", { mode: "boolean" }),
+  cursorSkin: text("cursor_skin").$type<CursorSkin>(),
+  cursorAnimation: text("cursor_animation").$type<CursorAnimation>(),
 }, (table) => [
   primaryKey({ columns: [table.code, table.token] }),
   index("members_presence").on(table.code, table.seenAt),
@@ -34,6 +36,7 @@ export const effects = sqliteTable("room_effects", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   at: integer().notNull(),
   kind: text().$type<EffectKind>().notNull(),
+  kinds: text(),
   zone: text().$type<SignalZone>().notNull(),
   x: integer().notNull(),
   y: integer().notNull(),

@@ -1,7 +1,8 @@
 import { and, desc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { effects, members, rooms } from "@/db/schema";
-import { cursorLifetime, effectLifetime, isEffectKind, presenceWindow, readPoint, type RoomSignals } from "./room-signals";
+import { activeEffectDrops, cursorLifetime, decodeEffectKinds, defaultAppearance, effectLifetime, effectSelection,
+  presenceWindow, readAppearance, readPoint, type RoomSignals } from "./room-signals";
 
 function member(code: string, token: string, now: number) {
   return and(eq(members.code, code), eq(members.token, token), gt(members.seenAt, now - presenceWindow));
@@ -15,19 +16,21 @@ export async function getSignals(code: string, token: string, showCursors: boole
   const [cursors, recentEffects] = await Promise.all([
     showCursors ? db.select({
       id: members.cursorId, name: members.name, zone: members.cursorZone, x: members.cursorX, y: members.cursorY,
+      skin: members.cursorSkin, animation: members.cursorAnimation,
     }).from(members).where(and(eq(members.code, code), ne(members.token, token), eq(members.cursorShared, true),
       gt(members.cursorAt, now - cursorLifetime), gt(members.seenAt, now - presenceWindow),
     )).limit(50) : [],
     showEffects ? db.select({
-      id: effects.id, kind: effects.kind, at: effects.at, zone: effects.zone, x: effects.x, y: effects.y,
+      id: effects.id, kind: effects.kind, kinds: effects.kinds, at: effects.at, zone: effects.zone, x: effects.x, y: effects.y,
     }).from(effects).where(and(eq(effects.code, code), gt(effects.at, now - effectLifetime)))
-      .orderBy(desc(effects.at)).limit(24) : [],
+      .orderBy(desc(effects.at)).limit(activeEffectDrops) : [],
   ]);
   return {
     now,
-    cursors: cursors.flatMap(({ id, name, zone, x, y }) => id && zone && x !== null && y !== null
-      ? [{ id, name, zone, x: x / 10000, y: y / 10000 }] : []),
-    effects: recentEffects.map((effect) => ({ ...effect, x: effect.x / 10000, y: effect.y / 10000 })),
+    cursors: cursors.flatMap(({ id, name, zone, x, y, skin, animation }) => id && zone && x !== null && y !== null
+      ? [{ id, name, zone, x: x / 10000, y: y / 10000, ...(readAppearance({ skin, animation }) ?? defaultAppearance) }] : []),
+    effects: recentEffects.map(({ kinds, kind, x, y, ...effect }) =>
+      ({ ...effect, kind, kinds: decodeEffectKinds(kinds, kind), x: x / 10000, y: y / 10000 })),
   } satisfies RoomSignals;
 }
 
@@ -39,27 +42,35 @@ export async function postSignal(code: string, token: string, input: Record<stri
   const denied = () => Response.json({ error: "Rejoins le salon pour continuer." }, { status: 403, headers });
   const empty = () => new Response(null, { status: 204, headers });
 
-  if (input.action === "effect") {
+  if (input.action === "effect" || input.action === "effects") {
     const point = readPoint(input.point);
-    if (!point || !isEffectKind(input.kind)) return bad();
+    const kinds = effectSelection(input.action === "effects" ? input.kinds : [input.kind]);
+    if (!point || !kinds) return bad();
     const own = await db.select({ token: members.token }).from(members).where(active).get();
     if (!own) return denied();
-    const effect = { id: crypto.randomUUID(), code, at: now, kind: input.kind, zone: point.zone,
-      x: Math.round(point.x * 10000), y: Math.round(point.y * 10000) };
+    const id = crypto.randomUUID();
+    const cutoff = now - effectLifetime;
+    const inserted = await db.run(sql`INSERT INTO ${effects} ("id", "code", "at", "kind", "kinds", "zone", "x", "y")
+      SELECT ${id}, ${code}, ${now}, ${kinds[0]}, ${JSON.stringify(kinds)}, ${point.zone},
+        ${Math.round(point.x * 10000)}, ${Math.round(point.y * 10000)}
+      WHERE (SELECT COUNT(*) FROM ${effects} WHERE "code" = ${code} AND "at" > ${cutoff}) < ${activeEffectDrops}`);
+    if (!inserted.meta.changes) return Response.json({ error: "Il y a déjà beaucoup d’effets à l’écran. Réessaie dans un instant." }, { status: 429, headers });
     await db.batch([
-      db.delete(effects).where(and(eq(effects.code, code), lt(effects.at, now - effectLifetime))),
-      db.insert(effects).values(effect),
+      db.delete(effects).where(and(eq(effects.code, code), lt(effects.at, cutoff))),
       db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code)),
     ]);
-    return Response.json({ id: effect.id, kind: effect.kind, at: now, ...point }, { status: 201, headers });
+    return Response.json({ id, kind: kinds[0], kinds, at: now, ...point }, { status: 201, headers });
   }
 
   const sequence = input.seq;
   if (typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence < 1) return bad();
   const newSequence = or(isNull(members.cursorSeq), lt(members.cursorSeq, sequence));
+  const appearance = readAppearance(input.appearance);
+  if (input.appearance !== undefined && !appearance) return bad();
+  const style = appearance ? { cursorSkin: appearance.skin, cursorAnimation: appearance.animation } : {};
   if (input.action === "sharing" && typeof input.enabled === "boolean") {
     const updated = await db.update(members).set({
-      cursorSeq: sequence, cursorShared: input.enabled, cursorAt: null, cursorZone: null,
+      cursorSeq: sequence, cursorShared: input.enabled, cursorAt: null, cursorZone: null, ...style,
       cursorId: sql`coalesce(${members.cursorId}, ${crypto.randomUUID()})`,
     }).where(and(active, newSequence)).returning({ token: members.token }).get();
     if (updated) return empty();
@@ -70,7 +81,7 @@ export async function postSignal(code: string, token: string, input: Record<stri
   const point = readPoint(input.point);
   if (!point && input.point !== null) return bad();
   await db.update(members).set({
-    cursorSeq: sequence,
+    cursorSeq: sequence, ...style,
     cursorX: point ? Math.round(point.x * 10000) : null,
     cursorY: point ? Math.round(point.y * 10000) : null,
     cursorZone: point?.zone ?? null,

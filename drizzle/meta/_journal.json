@@ -22,6 +22,13 @@
       "when": 1796155676381,
       "tag": "0002_sharp_hawkeye",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796157976443,
+      "tag": "0003_faithful_power_pack",
+      "breakpoints": true
     }
   ]
 }

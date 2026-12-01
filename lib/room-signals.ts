@@ -3,13 +3,42 @@ export type SignalZone = typeof signalZones[number];
 export type SignalPoint = { zone: SignalZone; x: number; y: number };
 
 export const roomEffects = {
-  spark: { label: "Étincelles", icon: "✦" },
-  hearts: { label: "Cœurs", icon: "♥" },
-  confetti: { label: "Confettis", icon: "✺" },
+  spark: { label: "Étincelles", icon: "✦", color: "#e8cfff" },
+  hearts: { label: "Cœurs", icon: "♥", color: "#ff91b9" },
+  confetti: { label: "Confettis", icon: "✺", color: "#ffce7a" },
+  stars: { label: "Étoiles", icon: "★", color: "#ffe18b" },
+  lightning: { label: "Éclairs", icon: "ϟ", color: "#f8f18e" },
+  snow: { label: "Flocons", icon: "❄", color: "#d0f6ff" },
+  fire: { label: "Braises", icon: "✹", color: "#ff905a" },
+  bubbles: { label: "Bulles", icon: "○", color: "#a9efff" },
+  petals: { label: "Pétales", icon: "❀", color: "#ffc4e5" },
+  rings: { label: "Ondes", icon: "◎", color: "#83fbe5" },
+  notes: { label: "Notes", icon: "♫", color: "#cdb6ff" },
+  fireworks: { label: "Feu d’artifice", icon: "✷", color: "#ffa97e" },
 } as const;
 export type EffectKind = keyof typeof roomEffects;
-export type RoomEffect = SignalPoint & { id: string; kind: EffectKind; at: number };
-export type RoomCursor = SignalPoint & { id: string; name: string };
+export type RoomEffect = SignalPoint & { id: string; kind: EffectKind; kinds?: EffectKind[]; at: number };
+
+export const cursorSkins = {
+  mint: { label: "Flèche menthe", color: "#6cfed9" },
+  comet: { label: "Comète bleue", color: "#83daff" },
+  diamond: { label: "Diamant rose", color: "#ffa4e2" },
+  bolt: { label: "Éclair doré", color: "#ffe46f" },
+  flower: { label: "Fleur lilas", color: "#cfadff" },
+  rocket: { label: "Fusée corail", color: "#ffab89" },
+} as const;
+export const cursorAnimations = {
+  none: "Sans animation",
+  trail: "Traînée",
+  aura: "Aura",
+  spark: "Étincelles",
+} as const;
+export type CursorSkin = keyof typeof cursorSkins;
+export type CursorAnimation = keyof typeof cursorAnimations;
+export type CursorAppearance = { skin: CursorSkin; animation: CursorAnimation };
+export const defaultAppearance: CursorAppearance = { skin: "mint", animation: "none" };
+
+export type RoomCursor = SignalPoint & { id: string; name: string; skin?: CursorSkin; animation?: CursorAnimation };
 export type RoomSignals = { now: number; cursors: RoomCursor[]; effects: RoomEffect[] };
 export type ActiveRoom = { code: string; title: string; viewers: number; activeAt: number };
 
@@ -17,9 +46,33 @@ export const directoryLifetime = 60 * 60 * 1000;
 export const presenceWindow = 18000;
 export const cursorLifetime = 4200;
 export const effectLifetime = 2200;
+export const effectsPerDrop = 5;
+export const activeEffectDrops = 10;
 
 export function isEffectKind(kind: unknown): kind is EffectKind {
   return typeof kind === "string" && Object.hasOwn(roomEffects, kind);
+}
+
+export function effectSelection(value: unknown): EffectKind[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > effectsPerDrop || !value.every(isEffectKind)
+    || new Set(value).size !== value.length) return null;
+  return value;
+}
+
+export function readAppearance(value: unknown): CursorAppearance | null {
+  if (!value || typeof value !== "object") return null;
+  const { skin, animation } = value as Partial<CursorAppearance>;
+  if (typeof skin !== "string" || !Object.hasOwn(cursorSkins, skin)
+    || typeof animation !== "string" || !Object.hasOwn(cursorAnimations, animation)) return null;
+  return { skin, animation };
+}
+
+export function decodeEffectKinds(serialized: string | null, kind: EffectKind) {
+  try {
+    return serialized ? effectSelection(JSON.parse(serialized)) ?? [kind] : [kind];
+  } catch {
+    return [kind];
+  }
 }
 
 export function readPoint(value: unknown): SignalPoint | null {
@@ -37,5 +90,5 @@ export function normalizePoint(zone: SignalZone, area: {left: number; top: numbe
 }
 
 export function popupPosition(x: number, y: number, width: number, height: number) {
-  return { left: Math.max(8, Math.min(x, width - 190)), top: Math.max(8, Math.min(y, height - 181)) };
+  return { left: Math.max(8, Math.min(x, width - 352)), top: Math.max(8, Math.min(y, height - 362)) };
 }

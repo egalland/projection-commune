@@ -1,65 +1,85 @@
 "use client";
 
-import { MousePointer2, Sparkles } from "lucide-react";
+import { Diamond, Flower2, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
 import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { effectLifetime, normalizePoint, popupPosition, readPoint, roomEffects, type EffectKind, type RoomCursor, type RoomEffect,
-  type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
+import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
+  popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
+  type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
 
 const sampleInterval = 100;
 const cursorFeedInterval = 145;
 const stillRefreshInterval = 520;
 const effectFeedInterval = 480;
 const preferenceKey = "projection-room-preferences";
-const defaultPrefs = { share: false, cursors: true, effects: true };
+const defaultPrefs = { share: false, cursors: true, effects: true, appearance: defaultAppearance };
 type Prefs = typeof defaultPrefs;
 type EffectOnScreen = RoomEffect & { expires: number; age: number };
-type Menu = { point: SignalPoint; left: number; top: number; dialog: HTMLDialogElement | null };
+type Menu = { point: SignalPoint | null; video: boolean; left: number; top: number; dialog: HTMLDialogElement | null };
+type Armed = { kinds: EffectKind[]; video: boolean };
 const preferenceContext = createContext<{
   prefs: Prefs;
-  setPreference(name: keyof Prefs, value: boolean): void;
-  openEffects(event: MouseEvent<HTMLButtonElement>): void;
-  placeOnVideo(event: MouseEvent<HTMLButtonElement>): void;
-  selectVideoPoint(event: MouseEvent<HTMLButtonElement>): void;
-  placing: boolean;
+  setPreference(name: "share" | "cursors" | "effects", value: boolean): void;
+  setAppearance(value: CursorAppearance): void;
+  openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
+  dropAtVideoCenter(): void;
+  armed: Armed | null;
 } | null>(null);
 
 export function RoomSignalSettings() {
   const value = useContext(preferenceContext);
   if (!value) return null;
-  const { prefs, setPreference } = value;
+  const { prefs, setPreference, setAppearance } = value;
   return <section className="settings-card signal-settings" data-signal-zone="preferences">
     <div className="signal-settings-title"><div className="settings-icon"><MousePointer2 size={19}/></div><b>Curseurs et effets</b></div>
     <label><span>Partager mon curseur</span><input type="checkbox" role="switch" checked={prefs.share} onChange={(event) => setPreference("share", event.target.checked)}/></label>
     <label><span>Voir les curseurs des autres</span><input type="checkbox" role="switch" checked={prefs.cursors} onChange={(event) => setPreference("cursors", event.target.checked)}/></label>
     <label><span>Voir les effets</span><input type="checkbox" role="switch" checked={prefs.effects} onChange={(event) => setPreference("effects", event.target.checked)}/></label>
+    <div className="cursor-personalization">
+      <label>Style du curseur<select value={prefs.appearance.skin} onChange={(event) => {
+        const appearance = readAppearance({ ...prefs.appearance, skin: event.target.value });
+        if (appearance) setAppearance(appearance);
+      }}>{Object.entries(cursorSkins).map(([key, skin]) => <option key={key} value={key}>{skin.label}</option>)}</select></label>
+      <label>Animation du curseur<select value={prefs.appearance.animation} onChange={(event) => {
+        const appearance = readAppearance({ ...prefs.appearance, animation: event.target.value });
+        if (appearance) setAppearance(appearance);
+      }}>{Object.entries(cursorAnimations).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance}/><span>Aperçu</span></div>
+    </div>
   </section>;
 }
 
 export function RoomEffectButton({ video = false }: { video?: boolean }) {
   const value = useContext(preferenceContext);
   if (!value) return null;
-  return <button className="button secondary room-effect-button" type="button"
-    aria-haspopup={video ? undefined : "dialog"} aria-pressed={video ? value.placing : undefined}
-    onClick={video ? value.placeOnVideo : value.openEffects}>
-    <Sparkles size={16}/> {video ? "Effet sur la vidéo" : "Effets"}
+  return <button className="button secondary room-effect-button" type="button" aria-haspopup="dialog"
+    onClick={(event) => value.openEffects(event, video)}>
+    <Sparkles size={16}/> {video ? "Effets sur la vidéo" : "Effets"}
   </button>;
 }
 
 export function RoomVideoEffectTarget() {
   const value = useContext(preferenceContext);
-  const target = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (value?.placing) target.current?.focus();
-  }, [value?.placing]);
-  if (!value?.placing) return null;
-  return <button ref={target} type="button" className="video-effect-target" onClick={value.selectVideoPoint}
-    aria-label="Choisir la position de l’effet sur la vidéo. Entrée pour le centre, Échap pour annuler.">
-    <span><Sparkles size={18}/> Clique où placer l’effet <small>Échap pour annuler</small></span>
+  if (!value?.armed) return null;
+  return <button type="button" tabIndex={-1} className="video-effect-target" onClick={value.dropAtVideoCenter}
+    aria-label="Déposer les effets au centre de la vidéo">
+    <span><Sparkles size={18}/> Clique où déposer les effets</span>
   </button>;
+}
+
+const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
+
+function CursorGlyph({ skin, animation }: { skin?: CursorSkin; animation?: CursorAnimation }) {
+  const appearance = readAppearance({ skin, animation }) ?? defaultAppearance;
+  const Icon = cursorIcons[appearance.skin];
+  return <span className="cursor-icon" data-cursor-skin={appearance.skin} data-cursor-animation={appearance.animation}
+    style={{ "--cursor-color": cursorSkins[appearance.skin].color } as React.CSSProperties}>
+    {appearance.animation !== "none" && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
+    <Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/>
+  </span>;
 }
 
 function zoneAt(element: EventTarget | null) {
@@ -115,6 +135,11 @@ function Marker({ root, point, children, className }: {
     element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 44 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
     element.dataset.animate = String(animate && last.current?.zone === point.zone);
+    if (animate && last.current?.zone === point.zone) {
+      const dx = current.x - last.current.x;
+      const dy = current.y - last.current.y;
+      if (Math.hypot(dx, dy) > 2) element.style.setProperty("--trail-angle", `${Math.atan2(dy, dx) * 180 / Math.PI}deg`);
+    }
     element.style.transform = `translate3d(${current.x}px, ${current.y}px, 0)`;
     last.current = { ...current, zone: point.zone };
   }
@@ -136,17 +161,19 @@ function Marker({ root, point, children, className }: {
 }
 
 function VisualEffect({ effect }: { effect: EffectOnScreen }) {
-  const { icon } = roomEffects[effect.kind];
-  return <span className={`visual-effect effect-${effect.kind}`} data-effect-kind={effect.kind}>
-    {Array.from({ length: 10 }, (_, index) => {
-      const angle = index * Math.PI / 5;
-      const length = 28 + (index % 4) * 13;
-      return <i key={index} style={{
-        "--dx": `${Math.cos(angle) * length}px`, "--dy": `${Math.sin(angle) * length}px`,
-        "--hue": (index * 47 + 25) % 360, animationDelay: `${(index % 3) * 26 - effect.age}ms`,
-      } as React.CSSProperties}>{icon}</i>;
-    })}
-  </span>;
+  return <>{(effect.kinds ?? [effect.kind]).map((kind, slot) => {
+    const { icon, color } = roomEffects[kind];
+    return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind}>
+      {Array.from({ length: 6 }, (_, index) => {
+        const angle = index * Math.PI / 3 + slot * .36;
+        const length = 28 + (index % 4) * 13 + slot * 5;
+        return <i key={index} style={{
+          "--dx": `${Math.cos(angle) * length}px`, "--dy": `${Math.sin(angle) * length}px`,
+          "--effect-color": color, "--hue": (index * 47 + 25) % 360, animationDelay: `${(index % 3) * 26 - effect.age}ms`,
+        } as React.CSSProperties}>{icon}</i>;
+      })}
+    </span>;
+  })}</>;
 }
 
 export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
@@ -160,8 +187,10 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   const menuRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [placing, setPlacing] = useState(false);
-  const placementButton = useRef<HTMLButtonElement | null>(null);
+  const [selected, setSelected] = useState<EffectKind[]>([]);
+  const [armed, setArmed] = useState<Armed | null>(null);
+  const loaded = useRef<Armed | null>(null);
+  const placementHint = useRef<HTMLButtonElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
@@ -173,6 +202,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   const sharing = useRef(false);
   const desiredShare = useRef(false);
   const sequence = useRef(0);
+  const appearanceRef = useRef(defaultAppearance);
+  const receivesEffects = useRef(true);
 
   function nextSequence() {
     if (!sequence.current) {
@@ -196,23 +227,38 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
+      appearanceRef.current = readAppearance(saved.appearance) ?? defaultAppearance;
+      receivesEffects.current = saved.effects !== false;
       setPrefs({
         share: saved.share === true,
         cursors: typeof saved.cursors === "boolean" ? saved.cursors : localStorage.getItem("projection-cursors") !== "off",
-        effects: saved.effects !== false,
+        effects: receivesEffects.current,
+        appearance: appearanceRef.current,
       });
     } catch { setPrefs(defaultPrefs); }
     setPrefsLoaded(true);
   }, []);
 
-  function setPreference(name: keyof Prefs, value: boolean) {
+  function setPreference(name: "share" | "cursors" | "effects", value: boolean) {
     const next = { ...prefs, [name]: value };
+    if (name === "effects") receivesEffects.current = value;
     setPrefs(next);
     localStorage.setItem(preferenceKey, JSON.stringify(next));
     if (name === "share" && !value) {
       desiredShare.current = false;
       sharing.current = false;
       dirty.current = false;
+    }
+  }
+
+  function setAppearance(appearance: CursorAppearance) {
+    appearanceRef.current = appearance;
+    const next = { ...prefs, appearance };
+    setPrefs(next);
+    localStorage.setItem(preferenceKey, JSON.stringify(next));
+    if (sharing.current && pointer.current) {
+      dirty.current = true;
+      flushPointer.current();
     }
   }
 
@@ -223,7 +269,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     let retry = 0;
     function enable() {
       if (!active) return;
-      post({ action: "sharing", enabled: true, seq: nextSequence() }, true).then((response) => {
+      post({ action: "sharing", enabled: true, seq: nextSequence(), appearance: appearanceRef.current }, true).then((response) => {
         if (!response.ok) throw new Error();
         if (active) {
           sharing.current = true;
@@ -274,7 +320,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
       lastSent = performance.now();
       dirty.current = false;
       inFlight++;
-      void post({ action: "pointer", point, seq: nextSequence() })
+      void post({ action: "pointer", point, seq: nextSequence(), appearance: appearanceRef.current })
         .catch(() => { if (pointer.current && sharing.current) dirty.current = true; })
         .finally(() => { inFlight--; });
     }
@@ -383,7 +429,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
         if (prefs.cursors) setCursors((previous) =>
           previous.length === result.cursors.length && previous.every((cursor, index) => {
             const next = result.cursors[index];
-            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y;
+            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y && cursor.skin === next.skin && cursor.animation === next.animation;
           }) ? previous : result.cursors);
         if (prefs.effects) receiveEffects(result.effects, result.now);
       } catch {
@@ -409,9 +455,15 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     };
   }, [code, prefsLoaded, prefs.cursors, prefs.effects]);
 
+  function clearArmed(restoreFocus: boolean) {
+    loaded.current = null;
+    setArmed(null);
+    if (restoreFocus) opener.current?.focus({ preventScroll: true });
+  }
+
   useEffect(() => {
     setMenu(null);
-    if (modalOpen) setPlacing(false);
+    if (modalOpen) clearArmed(false);
   }, [modalOpen]);
 
   useEffect(() => {
@@ -421,31 +473,34 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
       if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenu(null);
     }
     const closeOnResize = () => setMenu(null);
+    const closeOnScroll = (event: Event) => {
+      if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) setMenu(null);
+    };
     window.addEventListener("pointerdown", closeOutside);
     window.addEventListener("resize", closeOnResize);
-    window.addEventListener("scroll", closeOnResize, true);
+    window.addEventListener("scroll", closeOnScroll, true);
     return () => {
       window.removeEventListener("pointerdown", closeOutside);
       window.removeEventListener("resize", closeOnResize);
-      window.removeEventListener("scroll", closeOnResize, true);
+      window.removeEventListener("scroll", closeOnScroll, true);
     };
   }, [menu]);
 
   useEffect(() => {
-    if (!placing) return;
+    if (!armed) return;
+    placementHint.current?.focus({ preventScroll: true });
     function cancel(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      setPlacing(false);
-      placementButton.current?.focus({ preventScroll: true });
+      if (event.key === "Escape") clearArmed(true);
     }
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
-  }, [placing]);
+  }, [armed]);
 
-  function openAt(point: SignalPoint, x: number, y: number, trigger: HTMLElement | null, target?: EventTarget | null) {
+  function openAt(point: SignalPoint | null, x: number, y: number, trigger: HTMLElement | null, video: boolean, target?: EventTarget | null) {
     opener.current = trigger;
     const dialog = target instanceof Element ? target.closest<HTMLDialogElement>("dialog[open]") : null;
-    setMenu({ point, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
+    setSelected([]);
+    setMenu({ point, video, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
   }
 
   function contextualEffects(event: MouseEvent<HTMLElement>) {
@@ -454,34 +509,14 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     const point = relativePoint(root, event.target, event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
-    if (placing) setPlacing(false);
-    const trigger = placing ? placementButton.current : document.activeElement;
-    openAt(point, event.clientX, event.clientY, trigger instanceof HTMLElement ? trigger : null, event.target);
+    const trigger = loaded.current ? opener.current : document.activeElement;
+    if (loaded.current) clearArmed(false);
+    openAt(point, event.clientX, event.clientY, trigger instanceof HTMLElement ? trigger : null, false, event.target);
   }
 
-  function openEffects(event: MouseEvent<HTMLButtonElement>) {
-    const root = main.current;
-    if (!root) return;
+  function openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean) {
     const area = event.currentTarget.getBoundingClientRect();
-    const point = relativePoint(root, event.currentTarget, area.left + area.width / 2, area.top + area.height / 2);
-    if (point) openAt(point, area.left, area.bottom + 5, event.currentTarget);
-  }
-
-  function placeOnVideo(event: MouseEvent<HTMLButtonElement>) {
-    placementButton.current = event.currentTarget;
-    setMenu(null);
-    setPlacing((previous) => !previous);
-  }
-
-  function selectVideoPoint(event: MouseEvent<HTMLButtonElement>) {
-    const root = main.current;
-    if (!root) return;
-    const area = event.currentTarget.getBoundingClientRect();
-    const x = event.detail === 0 ? area.left + area.width / 2 : event.clientX;
-    const y = event.detail === 0 ? area.top + area.height / 2 : event.clientY;
-    const point = relativePoint(root, event.currentTarget, x, y);
-    setPlacing(false);
-    if (point) openAt(point, x, y, placementButton.current);
+    openAt(null, area.left, area.bottom + 5, event.currentTarget, video);
   }
 
   function closeMenu() {
@@ -489,37 +524,109 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     opener.current?.focus({ preventScroll: true });
   }
 
-  async function sendEffect(kind: EffectKind) {
-    const point = menu?.point;
-    closeMenu();
-    if (!point) return;
+  async function sendEffects(kinds: EffectKind[], point: SignalPoint) {
     try {
-      const response = await post({ action: "effect", point, kind });
-      if (!response.ok) throw new Error();
+      const response = await post({ action: "effects", point, kinds });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        const message = detail && typeof detail === "object" && "error" in detail && typeof detail.error === "string" ? detail.error : "";
+        throw new Error(message || "Les effets n’ont pas pu être envoyés.");
+      }
       const effect: RoomEffect = await response.json();
-      if (prefs.effects) receiveEffects([effect], effect.at);
-    } catch { onError("L’effet n’a pas pu être envoyé."); }
+      if (receivesEffects.current) receiveEffects([effect], effect.at);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Les effets n’ont pas pu être envoyés.");
+    }
   }
 
-  const effectMenu = menu && <div ref={menuRef} role="dialog" aria-label="Choisir un effet" className="effect-menu"
+  function drop(point: SignalPoint) {
+    const current = loaded.current;
+    if (!current) return;
+    clearArmed(true);
+    void sendEffects(current.kinds, point);
+  }
+
+  function confirmSelection() {
+    const kinds = effectSelection(selected);
+    if (!kinds || !menu || menu.point) return;
+    const next = { kinds, video: menu.video };
+    loaded.current = next;
+    setArmed(next);
+    setMenu(null);
+  }
+
+  function pickEffect(kind: EffectKind) {
+    if (menu?.point) {
+      const point = menu.point;
+      closeMenu();
+      void sendEffects([kind], point);
+    } else {
+      setSelected((previous) => previous.includes(kind) ? previous.filter((entry) => entry !== kind) : [...previous, kind]);
+    }
+  }
+
+  function coordinateClick(event: MouseEvent<HTMLElement>) {
+    const root = main.current;
+    if (!loaded.current || !root || event.detail === 0 || (event.target instanceof Element && event.target.closest("[data-deposit-control]"))) return;
+    const point = relativePoint(root, event.target, event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    event.stopPropagation();
+    drop(point);
+  }
+
+  function dropAtVideoCenter() {
+    drop({ zone: "stage", x: 0.5, y: 0.5 });
+  }
+
+  function dropAtCenter() {
+    const root = main.current;
+    if (!root || !loaded.current) return;
+    if (loaded.current.video && root.querySelector(".video-effect-target")) {
+      dropAtVideoCenter();
+      return;
+    }
+    const x = document.documentElement.clientWidth / 2;
+    const y = document.documentElement.clientHeight / 2;
+    const point = relativePoint(root, document.elementFromPoint(x, y), x, y);
+    if (point) drop(point);
+  }
+
+  const effectMenu = menu && <div ref={menuRef} role="dialog" aria-label="Palette d’effets" className="effect-menu"
     style={{ left: menu.left, top: menu.top }} onKeyDown={(event) => {
-      if (event.key === "Escape") { event.stopPropagation(); closeMenu(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu(); }
     }}>
-    <b>Envoyer un effet</b>
-    {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
-      <button type="button" key={kind} onClick={() => void sendEffect(kind)}><span aria-hidden="true">{roomEffects[kind].icon}</span>{roomEffects[kind].label}</button>)}
+    <div className="effect-menu-heading"><b>{menu.point ? "Effets à cet endroit" : "Charger des effets"}</b>
+      <button className="icon-btn" type="button" aria-label="Fermer la palette" onClick={closeMenu}><X size={17}/></button></div>
+    <div className="effect-grid">
+      {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
+        <button type="button" key={kind} aria-pressed={menu.point ? undefined : selected.includes(kind)}
+          disabled={!menu.point && selected.length >= effectsPerDrop && !selected.includes(kind)}
+          onClick={() => pickEffect(kind)}>
+          <span aria-hidden="true" style={{ color: roomEffects[kind].color }}>{roomEffects[kind].icon}</span>{roomEffects[kind].label}
+        </button>)}
+    </div>
+    {!menu.point && <div className="effect-menu-actions"><span>{selected.length}/{effectsPerDrop}</span>
+      <button className="button primary" type="button" disabled={!selected.length} onClick={confirmSelection}>Charger</button></div>}
   </div>;
-  return <preferenceContext.Provider value={{ prefs, setPreference, openEffects, placeOnVideo, selectVideoPoint, placing }}>
+  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
     <div ref={main} className="site room-surface" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
-      onPointerLeave={leaveSurface} onContextMenu={contextualEffects}>
+      onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
+      data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
         {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor">
-          <span className="cursor-icon"><MousePointer2 size={32} className="cursor-outline"/><MousePointer2 size={32} className="cursor-fill"/></span><b>{cursor.name}</b>
+          <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}/><b>{cursor.name}</b>
         </Marker>)}
         {prefs.effects && effects.map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
           <VisualEffect effect={effect}/>
         </Marker>)}
+      </div>}
+      {armed && <div className="effect-deposit-status" data-deposit-control>
+        <span aria-live="polite"><Sparkles size={18}/> {armed.kinds.length} {armed.kinds.length === 1 ? "effet chargé" : "effets chargés"}</span>
+        <span className="deposit-help">Clique ou touche l’endroit voulu.</span>
+        <button ref={placementHint} className="button secondary" type="button" onClick={dropAtCenter}>Déposer au centre</button>
+        <button className="button secondary" type="button" onClick={() => clearArmed(true)}>Annuler</button>
       </div>}
       {effectMenu && (menu?.dialog ? createPortal(effectMenu, menu.dialog) : effectMenu)}
     </div>
