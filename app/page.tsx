@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
-import { RoomEffectButton, RoomSignalSettings, RoomSurface } from "./room-surface";
+import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import type { ActiveRoom } from "@/lib/room-signals";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
@@ -441,8 +441,8 @@ export default function Page() {
   const shownClock = Math.min(duration || 43200, scrub ?? clock);
 
   return (
-    <div className="site">
-      <header className="topbar">
+    <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}>
+      <header className="topbar" data-signal-zone="header">
         <div className="nav shell">
           <a className="brand" href="/" onClick={(event) => { if (room) { event.preventDefault(); setNotice("Utilise Quitter pour revenir à l’accueil."); } }}>
             <span className="brand-glyph"><Play size={20} fill="currentColor"/></span><span>Projection<span className="brand-accent">.</span><small>commune</small></span>
@@ -461,7 +461,7 @@ export default function Page() {
         </div>
       </header>
 
-      <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}>
+      <main className="shell">
         <section className="room-heading" data-signal-zone="heading">
           <div>
             <div className="eyebrow"><Radio size={16}/> <span>{room ? "SALON DE PROJECTION" : "REGARDER ENSEMBLE"}</span></div>
@@ -496,6 +496,7 @@ export default function Page() {
                     <span>{room ? "Ajoute une vidéo YouTube pour commencer." : "Crée un salon et invite tes amis."}</span>
                   </div>
                 </div>}
+                {current && <RoomVideoEffectTarget/>}
               </div>
 
               <div className="player-tools" data-signal-zone="player">
@@ -529,13 +530,14 @@ export default function Page() {
                   if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
                 }}><RotateCw size={17}/></button>
               </div>
-              {current && <div className="player-details">
+              {current && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
                   <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2}
                     onChange={(event) => changeRate(Number(event.target.value))}>
                     {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
                   </select>
                 </label>
+                <RoomEffectButton video/>
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
                   {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
@@ -543,7 +545,7 @@ export default function Page() {
               </div>}
             </section>
 
-            {current && <section className="now-playing">
+            {current && <section className="now-playing" data-signal-zone="reactions">
               <div className="now-text"><span className="eyebrow"><AudioLines size={17}/> À L’ÉCRAN</span><h2>{current.title}</h2><p>Ajoutée par {current.by}</p></div>
               <div className="reaction-box" aria-label="Réactions">
                 {reactions.map((emoji) => <button type="button" key={emoji} title={`Réagir ${emoji}`} className="emoji" onClick={() => void send({ action: "reaction", emoji })}>{emoji}</button>)}
@@ -620,9 +622,9 @@ export default function Page() {
             {room && <RoomSignalSettings/>}
           </aside>
         </div>
-      </RoomSurface>
+      </main>
 
-      <footer className="shell footer"><span><Clapperboard size={17}/> Projection commune</span><span>Lecteur officiel YouTube</span></footer>
+      <footer className="shell footer" data-signal-zone="footer"><span><Clapperboard size={17}/> Projection commune</span><span>Lecteur officiel YouTube</span></footer>
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 
       <dialog ref={modal} className={dialog === "playlist" ? "dialog playlist-dialog" : "dialog"} onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }} onClick={(event) => { if (event.target === event.currentTarget && !busy) { setDialog(null); joinNotice.current = false; } }}>
@@ -674,6 +676,6 @@ export default function Page() {
           </form>}
         </div>}
       </dialog>
-    </div>
+    </RoomSurface>
   );
 }

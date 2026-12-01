@@ -1,4 +1,4 @@
-export const signalZones = ["heading", "stage", "player", "video", "queue", "settings"] as const;
+export const signalZones = ["page", "header", "footer", "heading", "stage", "player", "details", "reactions", "video", "queue", "settings", "preferences"] as const;
 export type SignalZone = typeof signalZones[number];
 export type SignalPoint = { zone: SignalZone; x: number; y: number };
 
@@ -15,7 +15,7 @@ export type ActiveRoom = { code: string; title: string; viewers: number; activeA
 
 export const directoryLifetime = 60 * 60 * 1000;
 export const presenceWindow = 18000;
-export const cursorLifetime = 1750;
+export const cursorLifetime = 4200;
 export const effectLifetime = 2200;
 
 export function isEffectKind(kind: unknown): kind is EffectKind {
@@ -28,4 +28,14 @@ export function readPoint(value: unknown): SignalPoint | null {
   if (!zone || !signalZones.includes(zone) || typeof x !== "number" || typeof y !== "number"
     || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return null;
   return { zone, x, y };
+}
+
+export function normalizePoint(zone: SignalZone, area: {left: number; top: number; width: number; height: number}, x: number, y: number) {
+  return area.width > 0 && area.height > 0
+    ? readPoint({ zone, x: (x - area.left) / area.width, y: (y - area.top) / area.height })
+    : null;
+}
+
+export function popupPosition(x: number, y: number, width: number, height: number) {
+  return { left: Math.max(8, Math.min(x, width - 190)), top: Math.max(8, Math.min(y, height - 181)) };
 }
