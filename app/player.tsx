@@ -163,6 +163,8 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   const rateAt = useRef(0);
   const pendingNative = useRef<Guard>({ until: 0, changed: 0 });
   const awaitingCue = useRef(false);
+  const cueAt = useRef(0);
+  const divergedAt = useRef(0);
   const unavailableRate = useRef(0);
   const sentInfo = useRef("");
   latest.current = props;
@@ -226,9 +228,9 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     reading() { return measured.current; },
   }));
 
-  function loadClip(target: YoutubePlayer) {
+  function loadClip(target: YoutubePlayer, recover = false) {
     const { clip } = latest.current;
-    if (mediaKey.current === clip.key) return;
+    if (!recover && mediaKey.current === clip.key) return;
     mediaKey.current = clip.key;
     broken.current = false;
     blocked.current = false;
@@ -239,6 +241,8 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     stateAt.current = 0;
     rateAt.current = 0;
     awaitingCue.current = true;
+    divergedAt.current = 0;
+    cueAt.current = Date.now();
     latest.current.onBlocked(false);
     target.cueVideoById({ videoId: clip.id, startSeconds: Math.floor(expectedTime()) });
     guard.current = { until: Date.now() + 950, changed: latest.current.playback.changed };
@@ -249,7 +253,19 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     if (!target || !ready.current) return;
     const props = latest.current;
     if (mediaKey.current !== props.clip.key) loadClip(target);
-    if (broken.current || !sameVideo(target)) return;
+    if (broken.current) return;
+    if (!sameVideo(target)) {
+      // Native YouTube recommendations can replace the video inside the iframe.
+      // Keep the room's video authoritative, including for the host.
+      const id = videoLink(target.getVideoUrl() || "")?.id;
+      if (id && id !== props.clip.id) {
+        const now = Date.now();
+        divergedAt.current ||= now;
+        if (now - divergedAt.current >= 700 && now - cueAt.current >= 3000) loadClip(target, true);
+      }
+      return;
+    }
+    divergedAt.current = 0;
     const mode = target.getPlayerState();
     const duration = target.getDuration() || 0;
     if (awaitingCue.current) {
@@ -357,7 +373,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
             latest.current.onBlocked(true);
           },
           onError(event) {
-            if (!active) return;
+            if (!active || (ready.current && videoLink(event.target.getVideoUrl() || "")?.id && !sameVideo(event.target))) return;
             broken.current = true;
             const errors: Record<number, string> = {
               100: "Cette vidéo est privée ou a été supprimée.",
