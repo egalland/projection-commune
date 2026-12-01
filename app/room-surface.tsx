@@ -636,7 +636,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
       <button className="button primary" type="button" disabled={!selected.length} onClick={confirmSelection}>Charger</button></div>}
   </div>;
   return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
-    <div ref={main} className="site room-surface" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
+    <div ref={main} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}

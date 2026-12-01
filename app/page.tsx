@@ -3,7 +3,7 @@
 import {
   ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus,
-  Radio, RotateCw, Send, SkipForward, ThumbsUp, Trash2, Users, X, TvMinimalPlay,
+  Radio, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Users, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
@@ -14,7 +14,7 @@ import type { ActiveRoom } from "@/lib/room-signals";
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
 const codePattern = /^[a-f0-9]{12}$/;
-type Panel = "queue" | "chat" | "history";
+type Panel = "queue" | "chat" | "history" | "reactions" | "settings";
 type DialogName = "create" | "join" | "invite" | "playlist" | "rooms";
 
 function getToken() {
@@ -461,7 +461,7 @@ export default function Page() {
         </div>
       </header>
 
-      <main className={room ? "shell room-view" : "shell"}>
+      <main className="room-view">
         <section className="room-heading" data-signal-zone="heading">
           <div>
             <div className="eyebrow"><Radio size={16}/> <span>{room ? "SALON DE PROJECTION" : "REGARDER ENSEMBLE"}</span></div>
@@ -478,7 +478,7 @@ export default function Page() {
         <div className="layout">
           <div className="main-column">
             <section className="player-card" aria-label="Lecteur du salon">
-              <div className="stage" data-signal-zone="stage">
+              <div className="stage-slot"><div className="stage" data-signal-zone="stage">
                 {current ? <>
                   <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
@@ -497,7 +497,7 @@ export default function Page() {
                   </div>
                 </div>}
                 {current && <RoomVideoEffectTarget/>}
-              </div>
+              </div></div>
 
               <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
@@ -545,19 +545,14 @@ export default function Page() {
               </div>}
             </section>
 
-            {current && <section className="now-playing" data-signal-zone="reactions">
-              <div className="now-text"><span className="eyebrow"><AudioLines size={17}/> À L’ÉCRAN</span><h2>{current.title}</h2><p>Ajoutée par {current.by}</p></div>
-              <div className="reaction-box" aria-label="Réactions">
-                {reactions.map((emoji) => <button type="button" key={emoji} title={`Réagir ${emoji}`} className="emoji" onClick={() => void send({ action: "reaction", emoji })}>{emoji}</button>)}
-              </div>
-              {!!state?.reactions.length && <div className="recent-reactions" aria-live="polite">{state.reactions.slice(-4).map((reaction) => <span key={reaction.id}>{reaction.emoji} {reaction.author}</span>)}</div>}
-            </section>}
-
             <form data-signal-zone="video" className="add-video" onSubmit={addVideo}>
-              <label htmlFor="video-url"><Link2 size={18}/> Ajouter une vidéo</label>
-              <div className="add-row"><input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube ou playlist" maxLength={1024} required/><button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button></div>
-              {room && <button type="button" className="text-button" onClick={() => openDialog("playlist")}><ListMusic size={15}/> Importer une playlist</button>}
-              {!room && <button type="button" className="text-button" onClick={() => { setUrl(example); document.getElementById("video-url")?.focus(); }}>Essayer avec une vidéo d’exemple <ChevronRight size={15}/></button>}
+              <label className="sr-only" htmlFor="video-url">Lien YouTube</label>
+              <div className="add-row">
+                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube" maxLength={1024} required/>
+                <button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button>
+                {room ? <button type="button" className="button secondary link-action" title="Importer une playlist" aria-label="Importer une playlist" onClick={() => openDialog("playlist")}><ListMusic size={17}/> <span>Playlist</span></button>
+                  : <button type="button" className="button secondary link-action" title="Essayer une vidéo d’exemple" aria-label="Essayer une vidéo d’exemple" onClick={() => { setUrl(example); document.getElementById("video-url")?.focus(); }}><ChevronRight size={17}/> <span>Exemple</span></button>}
+              </div>
             </form>
           </div>
 
@@ -566,7 +561,9 @@ export default function Page() {
               <div className="tabs" aria-label="Contenu du salon">
                 <button type="button" aria-pressed={panel === "queue"} onClick={() => setPanel("queue")}><ListMusic size={19}/> File {queue.length > 0 && <span className="chip">{queue.length}</span>}</button>
                 <button type="button" aria-pressed={panel === "chat"} onClick={() => setPanel("chat")}><MessageCircle size={18}/> Chat</button>
-                <button type="button" aria-pressed={panel === "history"} title="Historique" aria-label="Historique" onClick={() => setPanel("history")}><Clock3 size={18}/></button>
+                <button type="button" className="panel-icon" aria-pressed={panel === "history"} title="Historique" aria-label="Historique" onClick={() => setPanel("history")}><Clock3 size={18}/></button>
+                {room && <button type="button" className="panel-icon" aria-pressed={panel === "reactions"} title="Vidéo et réactions" aria-label="Vidéo et réactions" onClick={() => setPanel("reactions")}><AudioLines size={18}/></button>}
+                <button type="button" className="panel-icon" aria-pressed={panel === "settings"} title="Réglages" aria-label="Réglages" onClick={() => setPanel("settings")}><Settings2 size={18}/></button>
               </div>
 
               {panel === "queue" && <div className="panel-content">
@@ -607,24 +604,37 @@ export default function Page() {
                   {current && <label><input type="checkbox" checked={mark} onChange={(event) => setMark(event.target.checked)}/> Joindre le moment de la vidéo</label>}
                 </form> : <button className="button secondary panel-call" onClick={() => openDialog("create")}><Plus size={18}/> Créer un salon</button>}
               </div>}
+              {panel === "reactions" && <div className="panel-content reaction-panel" data-signal-zone="reactions">
+                {current ? <>
+                  <div className="now-text"><h2>{current.title}</h2><p>Ajoutée par {current.by}</p></div>
+                  <div className="reaction-box" aria-label="Réactions">
+                    {reactions.map((emoji) => <button type="button" key={emoji} title={`Réagir ${emoji}`} className="emoji" onClick={() => void send({ action: "reaction", emoji })}>{emoji}</button>)}
+                  </div>
+                  {!!state?.reactions.length && <div className="recent-reactions" aria-live="polite">{state.reactions.slice(-4).map((reaction) => <span key={reaction.id}>{reaction.emoji} {reaction.author}</span>)}</div>}
+                </> : <div className="panel-empty"><div className="empty-icon"><AudioLines size={25}/></div><b>Aucune vidéo en cours</b></div>}
+              </div>}
+              {panel === "settings" && <div className="panel-content settings-panel">
+                <div className="settings-card" data-signal-zone="settings">
+                  <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
+                  <div>
+                    <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
+                    {room?.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
+                      : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
+                    {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
+                      onChange={(event) => void send({ action: "listing", listed: event.target.checked })}/> Visible dans la liste des salons</label>}
+                  </div>
+                </div>
+                {room && <RoomSignalSettings/>}
+                {room && <div className="panel-participants people" aria-label="Participants">
+                  <Users size={17} aria-hidden="true"/>
+                  {room.people.map((person, index) => <span className="person" key={index}>{person.host && <Crown size={13} aria-label="Hôte"/>}{person.name}{person.me ? " (toi)" : ""}</span>)}
+                </div>}
+              </div>}
             </div>
-
-            <div className="settings-card" data-signal-zone="settings">
-              <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
-              <div>
-                <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
-                {room && room.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
-                  : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
-                {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
-                  onChange={(event) => void send({ action: "listing", listed: event.target.checked })}/> Visible dans la liste des salons</label>}
-              </div>
-            </div>
-            {room && <RoomSignalSettings/>}
           </aside>
         </div>
       </main>
 
-      <footer className="shell footer" data-signal-zone="footer"><span><Clapperboard size={17}/> Projection commune</span><span>Lecteur officiel YouTube</span></footer>
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 
       <dialog ref={modal} className={dialog === "playlist" ? "dialog playlist-dialog" : "dialog"} onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }} onClick={(event) => { if (event.target === event.currentTarget && !busy) { setDialog(null); joinNotice.current = false; } }}>
