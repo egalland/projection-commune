@@ -10,6 +10,8 @@ import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effec
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
 
+import { cursorFollowDuration, effectParticle, effectVisuals, trailDuration, trailSegment, trailSegments } from "./signal-visuals";
+
 const sampleInterval = 100;
 const cursorFeedInterval = 145;
 const stillRefreshInterval = 520;
@@ -47,7 +49,7 @@ export function RoomSignalSettings() {
         const appearance = readAppearance({ ...prefs.appearance, animation: event.target.value });
         if (appearance) setAppearance(appearance);
       }}>{Object.entries(cursorAnimations).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance}/><span>Aperçu</span></div>
+      <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance} preview/><span>Aperçu</span></div>
     </div>
   </section>;
 }
@@ -72,12 +74,12 @@ export function RoomVideoEffectTarget() {
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
 
-function CursorGlyph({ skin, animation }: { skin?: CursorSkin; animation?: CursorAnimation }) {
+function CursorGlyph({ skin, animation, preview = false }: { skin?: CursorSkin; animation?: CursorAnimation; preview?: boolean }) {
   const appearance = readAppearance({ skin, animation }) ?? defaultAppearance;
   const Icon = cursorIcons[appearance.skin];
   return <span className="cursor-icon" data-cursor-skin={appearance.skin} data-cursor-animation={appearance.animation}
     style={{ "--cursor-color": cursorSkins[appearance.skin].color } as React.CSSProperties}>
-    {appearance.animation !== "none" && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
+    {appearance.animation !== "none" && (appearance.animation !== "trail" || preview) && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
     <Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/>
   </span>;
 }
@@ -109,13 +111,17 @@ function markerPosition(root: HTMLElement, point: SignalPoint) {
     screenX: zone.left + zone.width * point.x, screenY: zone.top + zone.height * point.y };
 }
 
-function Marker({ root, point, children, className }: {
+function Marker({ root, point, children, className, trailColor }: {
   root: RefObject<HTMLElement | null>;
   point: SignalPoint;
   children: ReactNode;
   className: string;
+  trailColor?: string;
 }) {
   const marker = useRef<HTMLSpanElement>(null);
+  const trail = useRef<(HTMLSpanElement | null)[]>([]);
+  const trailAnimations = useRef<(Animation | undefined)[]>([]);
+  const nextTrail = useRef(0);
   const last = useRef<{ zone: SignalZone; x: number; y: number } | null>(null);
   const latest = useRef(point);
   latest.current = point;
@@ -135,10 +141,24 @@ function Marker({ root, point, children, className }: {
     element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 44 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
     element.dataset.animate = String(animate && last.current?.zone === point.zone);
-    if (animate && last.current?.zone === point.zone) {
-      const dx = current.x - last.current.x;
-      const dy = current.y - last.current.y;
-      if (Math.hypot(dx, dy) > 2) element.style.setProperty("--trail-angle", `${Math.atan2(dy, dx) * 180 / Math.PI}deg`);
+    if (trailColor && animate && last.current?.zone === point.zone
+      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const segment = trailSegment(last.current, current);
+      if (segment) {
+        const index = nextTrail.current++ % trailSegments;
+        const segmentNode = trail.current[index];
+        if (segmentNode?.animate) {
+          trailAnimations.current[index]?.cancel();
+          segmentNode.style.width = `${segment.length}px`;
+          const transform = `translate3d(${segment.x}px, ${segment.y}px, 0) rotate(${segment.angle}rad)`;
+          trailAnimations.current[index] = segmentNode.animate([
+            { opacity: 0.24, transform: `${transform} scaleX(0.06)` },
+            { opacity: 0.92, transform: `${transform} scaleX(1)`, offset: cursorFollowDuration / trailDuration },
+            { opacity: 0.45, transform: `${transform} scaleX(1)`, offset: 0.50 },
+            { opacity: 0, transform: `${transform} scaleX(1)` },
+          ], { duration: trailDuration, easing: "linear" });
+        }
+      }
     }
     element.style.transform = `translate3d(${current.x}px, ${current.y}px, 0)`;
     last.current = { ...current, zone: point.zone };
@@ -157,19 +177,25 @@ function Marker({ root, point, children, className }: {
     return () => { observer.disconnect(); window.removeEventListener("scroll", onScroll); };
   }, [root, point.zone]);
 
-  return <span ref={marker} className={className}>{children}</span>;
+  return <>
+    {trailColor && Array.from({ length: trailSegments }, (_, index) =>
+      <span key={index} ref={(node) => { trail.current[index] = node; }} className="cursor-path"
+        style={{ "--cursor-color": trailColor } as React.CSSProperties}/>)}
+    <span ref={marker} className={className}>{children}</span>
+  </>;
 }
 
 function VisualEffect({ effect }: { effect: EffectOnScreen }) {
   return <>{(effect.kinds ?? [effect.kind]).map((kind, slot) => {
     const { icon, color } = roomEffects[kind];
-    return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind}>
+    const { size, duration } = effectVisuals[kind];
+    return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind}
+      style={{ "--effect-size": `${size}px`, "--effect-color": color, "--effect-duration": `${duration}ms` } as React.CSSProperties}>
       {Array.from({ length: 6 }, (_, index) => {
-        const angle = index * Math.PI / 3 + slot * .36;
-        const length = 28 + (index % 4) * 13 + slot * 5;
+        const { x, y } = effectParticle(kind, index, slot);
         return <i key={index} style={{
-          "--dx": `${Math.cos(angle) * length}px`, "--dy": `${Math.sin(angle) * length}px`,
-          "--effect-color": color, "--hue": (index * 47 + 25) % 360, animationDelay: `${(index % 3) * 26 - effect.age}ms`,
+          "--dx": `${x}px`, "--dy": `${y}px`, "--hue": (index * 47 + slot * 37 + 25) % 360,
+          animationDelay: `${(index % 3) * 26 - effect.age}ms`,
         } as React.CSSProperties}>{icon}</i>;
       })}
     </span>;
@@ -615,7 +641,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
-        {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor">
+        {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
+          trailColor={prefs.effects && cursor.animation === "trail" ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
           <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}/><b>{cursor.name}</b>
         </Marker>)}
         {prefs.effects && effects.map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
