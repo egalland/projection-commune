@@ -1,0 +1,242 @@
+import { and, desc, eq, gt, lt, or } from "drizzle-orm";
+import { getDb } from "@/db";
+import { members, rooms } from "@/db/schema";
+import { positionAt, reactions, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
+
+class RequestError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+const presenceWindow = 18000;
+const roomLifetime = 30 * 24 * 3600 * 1000;
+const roomFields = { code: rooms.code, host: rooms.host, version: rooms.version, state: rooms.state };
+type RoomRow = Pick<typeof rooms.$inferSelect, keyof typeof roomFields>;
+
+export function fail(error: unknown) {
+  if (!(error instanceof RequestError)) console.error(error);
+  return Response.json(
+    { error: error instanceof RequestError ? error.message : "Le salon est momentanément indisponible." },
+    { status: error instanceof RequestError ? error.status : 500, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+export function sessionToken(request: Request) {
+  const token = request.headers.get("X-Projection-Session") || "";
+  if (!/^[a-f0-9]{32}$/.test(token)) throw new RequestError(401, "Session manquante. Recharge la page.");
+  return token;
+}
+
+export async function readInput(request: Request): Promise<Record<string, unknown>> {
+  if (!request.headers.get("content-type")?.includes("application/json")) throw new RequestError(400, "Requête invalide.");
+  const text = await request.text();
+  if (text.length > 4096) throw new RequestError(413, "Le contenu est trop long.");
+  try {
+    const data: unknown = JSON.parse(text);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
+    return data as Record<string, unknown>;
+  } catch {
+    throw new RequestError(400, "Requête invalide.");
+  }
+}
+
+function label(value: unknown, limit: number) {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, limit) : "";
+}
+
+async function roomRow(code: string) {
+  if (!/^[a-f0-9]{12}$/.test(code)) throw new RequestError(404, "Ce salon est introuvable.");
+  const row = await getDb().select(roomFields).from(rooms).where(eq(rooms.code, code)).get();
+  if (!row) throw new RequestError(404, "Ce salon est introuvable.");
+  return row;
+}
+
+async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Snapshot> {
+  const now = Date.now();
+  const people = await getDb().select({ name: members.name, token: members.token })
+    .from(members).where(and(eq(members.code, room.code), or(gt(members.seenAt, now - presenceWindow), eq(members.token, token))))
+    .orderBy(desc(members.seenAt)).limit(50);
+  const own = people.find((person) => person.token === token);
+  if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
+  const host = room.host === token;
+  const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
+  return {
+    code: room.code, now: Date.now(), version: room.version, host,
+    canControl: host || state.control === "all",
+    people: people.filter((person) => person.token === token || Boolean(person.name)).map((person) => ({
+      name: person.name, host: room.host === person.token, me: person.token === token,
+    })),
+    voted: state.queue.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
+    state: {
+      ...state,
+      current: state.current && stripVotes(state.current),
+      queue: state.queue.map(stripVotes),
+      history: state.history.map(stripVotes),
+      reactions: state.reactions.filter((reaction) => reaction.at > now - 8500),
+    },
+  };
+}
+
+export async function createRoom(token: string, input: Record<string, unknown>) {
+  const title = label(input.title, 60) || "Mon salon";
+  const name = label(input.name, 28);
+  if (!name) throw new RequestError(400, "Choisis un pseudo pour entrer.");
+  const db = getDb();
+  const now = Date.now();
+  const code = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  const state: Salon = {
+    title, current: null, playback: { position: 0, playing: false, changed: now },
+    queue: [], history: [], messages: [], reactions: [], control: "all",
+  };
+  const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now };
+  await db.batch([
+    db.delete(rooms).where(lt(rooms.updatedAt, now - roomLifetime)),
+    db.insert(rooms).values(room),
+    db.insert(members).values({ code, token, name, seenAt: now }),
+  ]);
+  return snapshot(room, token, state);
+}
+
+export async function getRoom(code: string, token: string) {
+  const room = await roomRow(code);
+  const state: Salon = JSON.parse(room.state);
+  return snapshot(room, token, state);
+}
+
+async function clipFor(input: unknown, name: string): Promise<Clip> {
+  const video = typeof input === "string" ? videoLink(input) : null;
+  if (!video) throw new RequestError(400, "Colle un lien vers une vidéo YouTube.");
+  let title = `Vidéo YouTube · ${video.id}`;
+  try {
+    const watch = `https://www.youtube.com/watch?v=${video.id}`;
+    const result = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { signal: AbortSignal.timeout(1800) });
+    if (result.ok) {
+      const metadata = await result.json<{ title?: string }>();
+      title = label(metadata.title, 160) || title;
+    }
+  } catch {
+    // The video id remains usable when metadata is unavailable.
+  }
+  return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
+}
+
+function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
+  if (state.current) state.history = [state.current, ...state.history].slice(0, 24);
+  state.current = clip;
+  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now };
+}
+
+function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean, clip?: Clip) {
+  const now = Date.now();
+  const canControl = host || state.control === "all";
+  const requiresControl = ["playback", "next", "take", "move", "remove", "end"].includes(String(input.action));
+  if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
+  const index = state.queue.findIndex((entry) => entry.key === input.key);
+  switch (input.action) {
+    case "add":
+      if (!clip) break;
+      if (!state.current && canControl) loadClip(state, clip, now, false);
+      else {
+        if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+        state.queue.push(clip);
+      }
+      break;
+    case "playback":
+      if (!state.current || state.current.key !== input.key) return false;
+      state.playback = {
+        changed: now,
+        position: typeof input.position === "number" && Number.isFinite(input.position)
+          ? Math.min(43200, Math.max(0, input.position))
+          : positionAt(state.playback, now),
+        playing: typeof input.playing === "boolean" ? input.playing : state.playback.playing,
+      };
+      break;
+    case "end":
+      if (!state.current || state.current.key !== input.key || !state.playback.playing || state.playback.changed !== input.changed) return false;
+      if (!state.queue.length) {
+        const duration = typeof input.duration === "number" && Number.isFinite(input.duration) ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
+        state.playback = { changed: now, position: duration, playing: false };
+        return true;
+      }
+    // Falls through to advance the current video.
+    case "next":
+      if (state.current && state.current.key !== input.key) return false;
+      if (!state.queue.length) return false;
+      loadClip(state, state.queue.shift() || null, now, true);
+      break;
+    case "take":
+      if (index < 0) return false;
+      loadClip(state, state.queue.splice(index, 1)[0], now, true);
+      break;
+    case "remove":
+      if (index < 0) return false;
+      state.queue.splice(index, 1);
+      break;
+    case "move":
+      if (index <= 0) return false;
+      state.queue.unshift(state.queue.splice(index, 1)[0]);
+      break;
+    case "vote": {
+      if (index < 0) return false;
+      const votes = state.queue[index].votes;
+      if (votes.includes(token)) state.queue[index].votes = votes.filter((vote) => vote !== token);
+      else if (votes.length < 50) votes.push(token);
+      break;
+    }
+    case "control":
+      if (!host) throw new RequestError(403, "Seul l’hôte peut changer ce réglage.");
+      state.control = input.control === "host" ? "host" : "all";
+      break;
+    case "message": {
+      const body = label(input.body, 400);
+      if (!body) return false;
+      const mark = input.mark === true && state.current
+        ? { key: state.current.key, position: positionAt(state.playback, now) }
+        : undefined;
+      state.messages = [...state.messages, { id: crypto.randomUUID(), author: name, body, at: now, mark }].slice(-60);
+      break;
+    }
+    case "reaction": {
+      if (typeof input.emoji !== "string" || !reactions.includes(input.emoji)) return false;
+      state.reactions = [...state.reactions.filter((reaction) => reaction.at > now - 10000), {
+        id: crypto.randomUUID(), author: name, emoji: input.emoji, at: now,
+      }].slice(-15);
+      break;
+    }
+    default:
+      throw new RequestError(400, "Action inconnue.");
+  }
+  return true;
+}
+
+export async function updateRoom(code: string, token: string, input: Record<string, unknown>) {
+  const db = getDb();
+  const room = await roomRow(code);
+  if (input.action === "join") {
+    const name = label(input.name, 28);
+    if (!name) throw new RequestError(400, "Choisis un pseudo pour entrer.");
+    const seenAt = Date.now();
+    await db.insert(members).values({ code, token, name, seenAt }).onConflictDoUpdate({
+      target: [members.code, members.token], set: { name, seenAt },
+    });
+    return getRoom(code, token);
+  }
+  const own = await db.select({ name: members.name }).from(members)
+    .where(and(eq(members.code, code), eq(members.token, token))).get();
+  if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
+  if (input.action === "leave" || input.action === "presence") {
+    await db.update(members).set({ seenAt: input.action === "leave" ? 0 : Date.now() })
+      .where(and(eq(members.code, code), eq(members.token, token)));
+    return getRoom(code, token);
+  }
+  const clip = input.action === "add" ? await clipFor(input.url, own.name) : undefined;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const latest = attempt === 0 ? room : await roomRow(code);
+    const state: Salon = JSON.parse(latest.state);
+    if (!apply(state, input, token, own.name, latest.host === token, clip)) return snapshot(latest, token, state);
+    const version = latest.version + 1;
+    const write = await db.update(rooms).set({ version, state: JSON.stringify(state), updatedAt: Date.now() })
+      .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();
+    if (write) return snapshot({ ...latest, version }, token, state);
+  }
+  throw new RequestError(409, "Plusieurs actions ont eu lieu en même temps. Réessaie.");
+}
