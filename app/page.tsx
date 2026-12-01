@@ -461,7 +461,7 @@ export default function Page() {
         </div>
       </header>
 
-      <main className="shell">
+      <main className={room ? "shell room-view" : "shell"}>
         <section className="room-heading" data-signal-zone="heading">
           <div>
             <div className="eyebrow"><Radio size={16}/> <span>{room ? "SALON DE PROJECTION" : "REGARDER ENSEMBLE"}</span></div>

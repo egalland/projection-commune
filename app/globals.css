@@ -223,6 +223,25 @@ input::placeholder { color: #9690a5; }
   .add-video, .now-playing { padding: 13px; }
   .add-row .button { padding-inline: 10px; }
 }
+
+.room-view { width: calc(100% - 40px); }
+.room-view .layout { grid-template-columns: minmax(0, 1fr) clamp(264px, 17vw, 296px); gap: 16px; }
+.room-view .room-heading { margin-block: 20px 14px; }
+.room-view .stage { min-height: 0; }
+
+@media (min-width: 821px) {
+  .room-view .room-heading h1 { font-size: clamp(2rem, 3.2vw, 3.15rem); }
+}
+@media (max-width: 820px) {
+  .room-view { width: calc(100% - 24px); }
+  .room-view .layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@media (max-width: 520px) {
+  .room-view { width: calc(100% - 16px); }
+  .room-view .stage-content { padding-block: 28px 8px; gap: 5px; }
+  .room-view .stage-icon { width: 43px; border-radius: 14px; margin-bottom: 6px; }
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }
 
 .room-surface { position: relative; }
