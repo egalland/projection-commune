@@ -22,7 +22,7 @@ export type Snapshot = {
   canControl: boolean;
   people: { name: string; host: boolean; me: boolean }[];
   voted: string[];
-  cursors: { id: string; name: string; x: number; y: number }[];
+  listed: boolean;
   state: Salon;
 };
 

@@ -1,3 +1,4 @@
+import type { EffectKind, SignalZone } from "@/lib/room-signals";
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const rooms = sqliteTable("rooms", {
@@ -6,7 +7,9 @@ export const rooms = sqliteTable("rooms", {
   version: integer().notNull(),
   state: text().notNull(),
   updatedAt: integer("updated_at").notNull(),
-});
+  activeAt: integer("active_at"),
+  listed: integer({ mode: "boolean" }),
+}, (table) => [index("rooms_directory").on(table.listed, table.activeAt)]);
 
 export const members = sqliteTable("members", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
@@ -16,7 +19,22 @@ export const members = sqliteTable("members", {
   cursorX: integer("cursor_x"),
   cursorY: integer("cursor_y"),
   cursorAt: integer("cursor_at"),
+  cursorZone: text("cursor_zone").$type<SignalZone>(),
+  cursorSeq: integer("cursor_seq"),
+  cursorId: text("cursor_id"),
+  cursorShared: integer("cursor_shared", { mode: "boolean" }),
 }, (table) => [
   primaryKey({ columns: [table.code, table.token] }),
   index("members_presence").on(table.code, table.seenAt),
 ]);
+
+
+export const effects = sqliteTable("room_effects", {
+  id: text().primaryKey(),
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  at: integer().notNull(),
+  kind: text().$type<EffectKind>().notNull(),
+  zone: text().$type<SignalZone>().notNull(),
+  x: integer().notNull(),
+  y: integer().notNull(),
+}, (table) => [index("room_effects_recent").on(table.code, table.at)]);

@@ -2,18 +2,20 @@
 
 import {
   ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
-  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, MousePointer2, Pause, Play, Plus,
+  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus,
   Radio, RotateCw, Send, SkipForward, ThumbsUp, Trash2, Users, X, TvMinimalPlay,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
+import { RoomEffectButton, RoomSignalSettings, RoomSurface } from "./room-surface";
+import type { ActiveRoom } from "@/lib/room-signals";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
 const codePattern = /^[a-f0-9]{12}$/;
 type Panel = "queue" | "chat" | "history";
-type DialogName = "create" | "join" | "invite" | "playlist";
+type DialogName = "create" | "join" | "invite" | "playlist" | "rooms";
 
 function getToken() {
   const existing = sessionStorage.getItem("projection-session");
@@ -81,8 +83,8 @@ export default function Page() {
   const [playlist, setPlaylist] = useState("");
   const [playlistURL, setPlaylistURL] = useState("");
   const [playlistIds, setPlaylistIds] = useState<string[] | null>(null);
-  const [showCursors, setShowCursors] = useState(false);
-  const cursorSent = useRef({ at: 0, visible: false });
+  const [directory, setDirectory] = useState<ActiveRoom[] | null>(null);
+  const [listNewRoom, setListNewRoom] = useState(true);
   const queuedPlayback = useRef(Promise.resolve(true));
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
@@ -118,7 +120,9 @@ export default function Page() {
 
   function enter(result: Awaited<ReturnType<typeof request>>) {
     const code = result.snapshot.code;
+    const previous = activeCode.current;
     activeCode.current = code;
+    if (previous && previous !== code) void request(previous, { action: "leave" }, true).catch(() => {});
     live.current = null;
     timing.current = { latency: Infinity, at: 0 };
     window.history.replaceState(null, "", `/?salon=${code}`);
@@ -129,7 +133,6 @@ export default function Page() {
 
   useEffect(() => {
     setName(localStorage.getItem(savedNameKey) || "");
-    setShowCursors(localStorage.getItem("projection-cursors") === "on");
     const params = new URLSearchParams(location.search);
     const code = params.get("salon") || "";
     if (!codePattern.test(code)) return;
@@ -162,7 +165,7 @@ export default function Page() {
     function tick() {
       if (fetching || !active) return;
       fetching = true;
-      const presence = Date.now() - heartbeat > 7500;
+      const presence = !document.hidden && Date.now() - heartbeat > 7500;
       request(code, presence ? { action: "presence" } : undefined).then((result) => {
         if (!active) return;
         if (presence) heartbeat = Date.now();
@@ -224,8 +227,31 @@ export default function Page() {
     return () => window.clearTimeout(timeout);
   }, [copied]);
 
+  useEffect(() => {
+    if (dialog !== "rooms") return;
+    let active = true;
+    const controller = new AbortController();
+    async function refresh() {
+      try {
+        const response = await fetch("/api/rooms", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const data: ActiveRoom[] = await response.json();
+        if (active) {
+          setDirectory(data);
+          setDialogError("");
+        }
+      } catch {
+        if (active) setDialogError("La liste des salons est momentanément indisponible.");
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 8000);
+    return () => { active = false; controller.abort(); window.clearInterval(timer); };
+  }, [dialog]);
+
   function openDialog(next: DialogName) {
     setDialogError("");
+    if (next === "rooms") setDirectory(null);
     if (next === "playlist") {
       setPlaylistURL(playlistLink(url) ? url : "");
       setPlaylist("");
@@ -244,12 +270,14 @@ export default function Page() {
     sessionAction.current = true;
     setBusy(true);
     setDialogError("");
+    let entered = false;
     try {
       const result = dialog === "create"
-        ? await request("", { title: roomTitle, name })
+        ? await request("", { title: roomTitle, name, listed: listNewRoom })
         : await request(pendingCode, { action: "join", name });
       localStorage.setItem(savedNameKey, name.trim());
       enter(result);
+      entered = true;
       if (playlistLink(url) && joinNotice.current) openDialog("playlist");
       else if (videoLink(url) && joinNotice.current) {
         const added = await request(result.snapshot.code, { action: "add", url });
@@ -258,7 +286,7 @@ export default function Page() {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Le salon est indisponible.";
-      if (activeCode.current) setNotice(message);
+      if (entered) setNotice(message);
       else setDialogError(message);
     } finally {
       joinNotice.current = false;
@@ -337,12 +365,12 @@ export default function Page() {
     sendPlayback({ action: "playback", key: currentRoom.state.current.key, base, ...input }, currentRoom.code);
   }
 
-  function changeRate(rate: number, native = false) {
+  function changeRate(rate: number, base?: number) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
     if (!currentRoom?.canControl || !clip || !currentRoom.state.rates.includes(rate)) return;
-    if (!native) player.current?.command({ rate });
-    sendPlayback({ action: "rate", key: clip.key, rate }, currentRoom.code);
+    if (base === undefined) player.current?.command({ rate });
+    sendPlayback({ action: "rate", key: clip.key, rate, base }, currentRoom.code);
   }
 
   function commitSeek(position: number) {
@@ -350,38 +378,6 @@ export default function Page() {
     updatePlayback(position);
     setScrub(null);
     scrubRef.current = null;
-  }
-
-  function cursorRequest(code: string, data: { x: number; y: number } | { hidden: true }) {
-    void fetch(`/api/rooms/${code}`, {
-      method: "POST",
-      headers: { "X-Projection-Session": getToken(), "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "cursor", ...data }),
-      keepalive: true,
-    }).catch(() => {});
-  }
-
-  function clearCursor() {
-    if (!activeCode.current || !cursorSent.current.visible) return;
-    cursorSent.current = { at: 0, visible: false };
-    cursorRequest(activeCode.current, { hidden: true });
-  }
-
-  function moveCursor(event: PointerEvent<HTMLElement>) {
-    if (!activeCode.current || dialog || event.pointerType !== "mouse") return;
-    const now = Date.now();
-    if (now - cursorSent.current.at < 280) return;
-    const area = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - area.left) / area.width;
-    const y = (event.clientY - area.top) / area.height;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return;
-    cursorSent.current = { at: now, visible: true };
-    cursorRequest(activeCode.current, { x, y });
-  }
-
-  function toggleCursors(enabled: boolean) {
-    setShowCursors(enabled);
-    localStorage.setItem("projection-cursors", enabled ? "on" : "off");
   }
 
   async function importPlaylist() {
@@ -427,7 +423,6 @@ export default function Page() {
   }
 
   function leave() {
-    clearCursor();
     const code = activeCode.current;
     activeCode.current = "";
     live.current = null;
@@ -453,40 +448,41 @@ export default function Page() {
             <span className="brand-glyph"><Play size={20} fill="currentColor"/></span><span>Projection<span className="brand-accent">.</span><small>commune</small></span>
           </a>
           <div className="nav-actions">
+            <button type="button" className="button secondary rooms-nav" onClick={() => openDialog("rooms")}><Users size={17}/> Salons</button>
             {room ? <>
               <span className="connection"><i className={online ? "online" : "offline"}/>{online ? "En ligne" : "Reconnexion…"}</span>
               <button type="button" className="button secondary quit" onClick={leave}><LogOut size={17}/><span>Quitter</span></button>
               <button type="button" className="button primary" onClick={() => openDialog("invite")}><Link2 size={17}/> Inviter</button>
             </> : <>
-              <button type="button" className="button secondary" onClick={() => { joinNotice.current = false; openDialog("join"); }}><LogIn size={17}/> Rejoindre</button>
+              <button type="button" className="button secondary join-top" onClick={() => { joinNotice.current = false; openDialog("join"); }}><LogIn size={17}/> Rejoindre</button>
               <button type="button" className="button primary" onClick={() => { joinNotice.current = false; openDialog("create"); }}><Plus size={18}/> Créer un salon</button>
             </>}
           </div>
         </div>
       </header>
 
-      <main className="shell room-surface" onPointerMove={moveCursor} onPointerLeave={clearCursor}>
-        {room && showCursors && <div className="room-cursors" aria-hidden="true">
-          {room.cursors.map((cursor) => <span className="room-cursor" key={cursor.id} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%` }}><MousePointer2 size={19}/><b>{cursor.name}</b></span>)}
-        </div>}
-        <section className="room-heading">
+      <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}>
+        <section className="room-heading" data-signal-zone="heading">
           <div>
             <div className="eyebrow"><Radio size={16}/> <span>{room ? "SALON DE PROJECTION" : "REGARDER ENSEMBLE"}</span></div>
             <h1>{state?.title ?? "On lance quoi ?"}</h1>
             {!room && <p>Un lien YouTube, des amis, une lecture synchronisée.</p>}
             {room && <p className="people"><Users size={17}/> {room.people.length} {room.people.length === 1 ? "personne" : "personnes"} <span className="divider">·</span> {room.people.map((person, index) => <span className="person" key={index}>{person.host && <Crown size={13} aria-label="Hôte"/>}{person.name}{person.me ? " (toi)" : ""}</span>)}</p>}
           </div>
-          <span className="source-tag"><TvMinimalPlay size={20}/> YouTube</span>
+          <div className="heading-actions">
+            {room && <RoomEffectButton/>}
+            <span className="source-tag"><TvMinimalPlay size={20}/> YouTube</span>
+          </div>
         </section>
 
         <div className="layout">
           <div className="main-column">
             <section className="player-card" aria-label="Lecteur du salon">
-              <div className="stage">
+              <div className="stage" data-signal-zone="stage">
                 {current ? <>
                   <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
-                    onNativePlayback={nativePlayback} onNativeRate={(rate) => changeRate(rate, true)}
+                    onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>
                   {blocked && playing && !playerError && <button className="button primary enable" onClick={() => player.current?.command({ playing: true })}><Play size={18}/> Activer le lecteur</button>}
                   {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture intégrée indisponible</b><span>{playerError}</span><a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a></div>}
@@ -502,7 +498,7 @@ export default function Page() {
                 </div>}
               </div>
 
-              <div className="player-tools">
+              <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
                 <button className="icon-btn skip-ten" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
                 <button className="icon-btn next-control" type="button" title="Vidéo suivante" aria-label="Vidéo suivante" disabled={!queue.length || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
@@ -555,7 +551,7 @@ export default function Page() {
               {!!state?.reactions.length && <div className="recent-reactions" aria-live="polite">{state.reactions.slice(-4).map((reaction) => <span key={reaction.id}>{reaction.emoji} {reaction.author}</span>)}</div>}
             </section>}
 
-            <form className="add-video" onSubmit={addVideo}>
+            <form data-signal-zone="video" className="add-video" onSubmit={addVideo}>
               <label htmlFor="video-url"><Link2 size={18}/> Ajouter une vidéo</label>
               <div className="add-row"><input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube ou playlist" maxLength={1024} required/><button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button></div>
               {room && <button type="button" className="text-button" onClick={() => openDialog("playlist")}><ListMusic size={15}/> Importer une playlist</button>}
@@ -564,7 +560,7 @@ export default function Page() {
           </div>
 
           <aside className="side">
-            <div className="panel-card">
+            <div className="panel-card" data-signal-zone="queue">
               <div className="tabs" aria-label="Contenu du salon">
                 <button type="button" aria-pressed={panel === "queue"} onClick={() => setPanel("queue")}><ListMusic size={19}/> File {queue.length > 0 && <span className="chip">{queue.length}</span>}</button>
                 <button type="button" aria-pressed={panel === "chat"} onClick={() => setPanel("chat")}><MessageCircle size={18}/> Chat</button>
@@ -611,20 +607,20 @@ export default function Page() {
               </div>}
             </div>
 
-            <div className="settings-card">
+            <div className="settings-card" data-signal-zone="settings">
               <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
               <div>
                 <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
                 {room && room.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
                   : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
+                {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
+                  onChange={(event) => void send({ action: "listing", listed: event.target.checked })}/> Visible dans la liste des salons</label>}
               </div>
             </div>
-            {room && <div className="settings-card cursor-setting"><div className="settings-icon"><MousePointer2 size={19}/></div>
-              <label><span>Curseurs des participants</span><input type="checkbox" role="switch" checked={showCursors} onChange={(event) => toggleCursors(event.target.checked)}/></label>
-            </div>}
+            {room && <RoomSignalSettings/>}
           </aside>
         </div>
-      </main>
+      </RoomSurface>
 
       <footer className="shell footer"><span><Clapperboard size={17}/> Projection commune</span><span>Lecteur officiel YouTube</span></footer>
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
@@ -632,13 +628,26 @@ export default function Page() {
       <dialog ref={modal} className={dialog === "playlist" ? "dialog playlist-dialog" : "dialog"} onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }} onClick={(event) => { if (event.target === event.currentTarget && !busy) { setDialog(null); joinNotice.current = false; } }}>
         {dialog && <div className="dialog-inner">
           <button type="button" className="icon-btn close-dialog" aria-label="Fermer" disabled={busy} onClick={() => { setDialog(null); joinNotice.current = false; }}><X size={20}/></button>
-          <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : <Clapperboard size={24}/>}</div>
-          <h2>{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : "Créer un salon"}</h2>
+          <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : dialog === "rooms" ? <Users size={24}/> : <Clapperboard size={24}/>}</div>
+          <h2>{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : dialog === "rooms" ? "Salons actifs" : "Créer un salon"}</h2>
           {dialog === "invite" ? <>
             <p>Partage ce lien avec les personnes qui ont accès au site.</p>
             <label htmlFor="share-url">Lien d’invitation</label>
             <div className="add-row"><input id="share-url" readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}/><button type="button" className="button primary" onClick={copyInvite}>{copied ? <Check size={18}/> : <Copy size={18}/>} {copied ? "Copié" : "Copier"}</button></div>
             <p className="invite-code">Code du salon <b>{room?.code}</b></p>
+          </> : dialog === "rooms" ? <>
+            {!directory && !dialogError && <p role="status">Chargement des salons…</p>}
+            {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
+            {directory?.length === 0 && <p>Aucun salon actif dans la liste.</p>}
+            {directory && directory.length > 0 && <ul className="directory-list">
+              {directory.map((entry) => <li key={entry.code}>
+                <div><b>{entry.title}</b><small>{entry.viewers === 0 ? "Personne en ligne" : `${entry.viewers} en ligne`}</small></div>
+                <button className="button secondary" type="button" disabled={entry.code === room?.code}
+                  aria-label={`Rejoindre ${entry.title}`} onClick={() => { setPendingCode(entry.code); openDialog("join"); }}>
+                  {entry.code === room?.code ? "Ton salon" : "Rejoindre"}</button>
+              </li>)}
+            </ul>}
+            <button className="button secondary directory-invite" type="button" onClick={() => { setPendingCode(""); openDialog("join"); }}><Link2 size={16}/> Rejoindre par invitation</button>
           </> : dialog === "playlist" ? <>
             <form onSubmit={(event) => {
               event.preventDefault();
@@ -658,6 +667,7 @@ export default function Page() {
           </> : <form onSubmit={submitRoom}>
             {dialog === "join" && <label>Lien ou code du salon<input required value={pendingCode} onChange={(event) => { const value = event.target.value.trim(); try { setPendingCode(new URL(value).searchParams.get("salon") || value); } catch { setPendingCode(value.toLowerCase()); } }} placeholder="Colle le lien d’invitation" maxLength={250}/></label>}
             {dialog === "create" && <label>Nom du salon<input value={roomTitle} maxLength={60} onChange={(event) => setRoomTitle(event.target.value)} placeholder="Mon salon"/></label>}
+            {dialog === "create" && <label className="listing-choice"><input type="checkbox" checked={listNewRoom} onChange={(event) => setListNewRoom(event.target.checked)}/> Afficher dans la liste des salons</label>}
             <label>Ton pseudo<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ton prénom ou ton pseudo" maxLength={28} required/></label>
             {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
             <button type="submit" className="button primary" disabled={busy}>{busy ? "Connexion…" : dialog === "join" ? "Entrer dans le salon" : "Créer le salon"}</button>

@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { detectNativeSeek, settledNativeMode, settleNativeSeek, type NativeMode, type NativeSeek, type PlayerSample } from "@/lib/native-playback";
 import { availableRates, positionAt, videoLink, type Clip, type Playback } from "@/lib/projection";
 
 type YoutubePlayer = {
@@ -137,12 +138,11 @@ type Props = {
   onReading(reading: PlayerReading): void;
   onVideoInfo(key: string, rates: number[], title: string): void;
   onNativePlayback(input: { position: number; playing?: boolean }, base: number): void;
-  onNativeRate(rate: number): void;
+  onNativeRate(rate: number, base: number): void;
   onEnded(duration: number): void;
   onBlocked(blocked: boolean): void;
   onError(message: string): void;
 };
-type Sample = { time: number; at: number; mode: number; rate: number };
 type Guard = { until: number; changed: number };
 
 export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref) {
@@ -155,7 +155,11 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   const ready = useRef(false);
   const blocked = useRef(false);
   const broken = useRef(false);
-  const last = useRef<Sample | null>(null);
+  const last = useRef<PlayerSample | null>(null);
+  const nativeSeek = useRef<NativeSeek | null>(null);
+  const nativeMode = useRef<NativeMode | null>(null);
+  const nativeRate = useRef<{ rate: number; at: number } | null>(null);
+  const bufferingAt = useRef(0);
   const measured = useRef<PlayerReading | null>(null);
   const guard = useRef<Guard>({ until: 0, changed: 0 });
   const seekAt = useRef(0);
@@ -165,7 +169,6 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   const awaitingCue = useRef(false);
   const cueAt = useRef(0);
   const divergedAt = useRef(0);
-  const unavailableRate = useRef(0);
   const sentInfo = useRef("");
   latest.current = props;
 
@@ -198,6 +201,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     const knownRates = target.getAvailablePlaybackRates();
     if (target.getPlaybackRate() !== rate && knownRates?.includes(rate) && (force || changed || now - rateAt.current > 1000)) {
       rateAt.current = now;
+      nativeRate.current = null;
       target.setPlaybackRate(rate);
     }
     const drift = Math.abs(actual - time);
@@ -207,15 +211,19 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
       && (changed || now - seekAt.current > 1800)
       && (changed || !playing || now - stateAt.current > 900))) {
       seekAt.current = now;
-      guard.current = { until: now + 950, changed: props.playback.changed };
+      nativeSeek.current = null;
+      nativeMode.current = null;
+      guard.current = { until: now + 840, changed: props.playback.changed };
       target.seekTo(time, true);
     }
     if (playing && !blocked.current && [0, 2, 5, -1].includes(status) && (force || changed || now - stateAt.current > 850)) {
       stateAt.current = now;
+      nativeMode.current = null;
       target.playVideo();
     }
     if (!playing && (status === 1 || status === 3) && (force || changed || now - stateAt.current > 700)) {
       stateAt.current = now;
+      nativeMode.current = null;
       target.pauseVideo();
     }
   }
@@ -235,6 +243,10 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     broken.current = false;
     blocked.current = false;
     last.current = null;
+    nativeSeek.current = null;
+    nativeMode.current = null;
+    nativeRate.current = null;
+    bufferingAt.current = 0;
     measured.current = null;
     sentInfo.current = "";
     seekAt.current = 0;
@@ -289,20 +301,49 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     measured.current = { time, duration, rate, drift, mode };
     props.onReading(measured.current);
     const previous = last.current;
-    last.current = { time, at, mode, rate };
-    const recentCommand = at < guard.current.until;
+    const sample = { time, at, mode, rate };
+    last.current = sample;
+    const recentCommand = at < guard.current.until && guard.current.changed === props.playback.changed;
     const waiting = pendingNative.current.changed === props.playback.changed && at < pendingNative.current.until;
-    if (waiting || (recentCommand && guard.current.changed === props.playback.changed)) return;
-    const elapsed = previous ? (at - previous.at) / 1000 : 0;
-    const difference = previous ? time - previous.time : 0;
-    const expectedMovement = previous?.mode === 1 && mode === 1 ? elapsed * rate : 0;
-    const canSeek = previous && elapsed < 1.5 && [1, 2, 3].includes(previous.mode) && [1, 2, 3].includes(mode);
-    const jump = canSeek && Math.abs(difference - expectedMovement) > 0.70
-      && Math.abs(drift) > 0.47 && at - seekAt.current > 1550;
-    if (props.canControl && jump && duration) {
-      pendingNative.current = { until: at + 2400, changed: props.playback.changed };
-      props.onNativePlayback({ position: time }, props.playback.changed);
-      return;
+    if (waiting || recentCommand) return;
+    if (props.canControl && duration) {
+      function report(input: { position: number; playing?: boolean }) {
+        pendingNative.current = { until: at + 2400, changed: props.playback.changed };
+        nativeSeek.current = null;
+        nativeMode.current = null;
+        props.onNativePlayback(input, props.playback.changed);
+      }
+      const rateIntent = nativeRate.current;
+      if (rateIntent && at - rateIntent.at < 1100 && rate === rateIntent.rate && rate !== props.playback.rate && rates.includes(rate)) {
+        nativeRate.current = null;
+        pendingNative.current = { until: at + 2400, changed: props.playback.changed };
+        props.onNativeRate(rate, props.playback.changed);
+        return;
+      }
+
+      if (at - seekAt.current > 1000 && detectNativeSeek(previous, sample, drift)) nativeSeek.current = { at };
+      const seek = nativeSeek.current;
+      if (seek) {
+        const readiness = settleNativeSeek(seek, sample);
+        if (readiness === "pending") return;
+        nativeSeek.current = null;
+        if (readiness === "ready" && Math.abs(drift) >= 0.43) {
+          const transition = nativeMode.current;
+          const changedMode = settledNativeMode(transition, sample, props.playback.playing);
+          report({ position: time, ...(changedMode ? { playing: mode === 1 } : {}) });
+          return;
+        }
+      }
+      const transition = nativeMode.current;
+      if (transition && transition.mode === mode && (mode === 1) !== props.playback.playing) {
+        if (settledNativeMode(transition, sample, props.playback.playing)) {
+          report({ position: time, playing: mode === 1 });
+          return;
+        }
+        if (at - transition.at < 650) return;
+      }
+      // A native play or seek can buffer before YouTube emits its final state.
+      if (mode === 3) return;
     }
     if (mode === 0 && duration && props.playback.playing && expectedTime(at) >= duration - 3) {
       props.onEnded(duration);
@@ -343,28 +384,34 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
               blocked.current = false;
               props.onBlocked(false);
             }
+            if (event.data === 3) bufferingAt.current = now;
             if (event.data === 0) {
+              nativeMode.current = null;
               readPlayer();
               return;
             }
-            if (event.data !== 1 && event.data !== 2) return;
-            if ((event.data === 1) === props.playback.playing) return;
-            if (now < guard.current.until || now - stateAt.current < 550 || now - seekAt.current < 1200) return;
-            if (props.canControl) {
-              pendingNative.current = { until: now + 2400, changed: props.playback.changed };
-              props.onNativePlayback({ position: event.target.getCurrentTime(), playing: event.data === 1 }, props.playback.changed);
-            } else sync(undefined, true);
+            if (event.data !== 1 && event.data !== 2) {
+              nativeMode.current = null;
+              return;
+            }
+            if ((event.data === 1) === props.playback.playing || now < guard.current.until
+              || now - stateAt.current < 420 || now - seekAt.current < 820) {
+              nativeMode.current = null;
+              return;
+            }
+            if (!props.canControl) {
+              sync(undefined, true);
+              return;
+            }
+            nativeMode.current = { mode: event.data, at: now, afterBuffering: now - bufferingAt.current < 700 };
           },
           onPlaybackRateChange(event) {
             if (!active || awaitingCue.current || !sameVideo(event.target)) return;
             const props = latest.current;
             const now = Date.now();
-            if (event.data === props.playback.rate || now - rateAt.current < 800 || now < guard.current.until
-              || event.data === unavailableRate.current && now < pendingNative.current.until) return;
-            if (props.canControl && event.target.getAvailablePlaybackRates()?.includes(event.data) && event.data <= 2) {
-              unavailableRate.current = event.data;
-              pendingNative.current = { until: now + 2400, changed: props.playback.changed };
-              props.onNativeRate(event.data);
+            if (event.data === props.playback.rate || now - rateAt.current < 700 || now < guard.current.until) return;
+            if (props.canControl && availableRates(event.target.getAvailablePlaybackRates()).includes(event.data)) {
+              nativeRate.current = { rate: event.data, at: now };
             } else sync(undefined, true);
           },
           onAutoplayBlocked() {
@@ -388,7 +435,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     }).catch((error: Error) => {
       if (active) latest.current.onError(error.message);
     });
-    const timer = window.setInterval(readPlayer, 230);
+    const timer = window.setInterval(readPlayer, 145);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -408,6 +455,10 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
 
   useEffect(() => {
     if (pendingNative.current.changed !== props.playback.changed) pendingNative.current.until = 0;
+    nativeSeek.current = null;
+    nativeMode.current = null;
+    nativeRate.current = null;
+    last.current = null;
     sync(undefined, true);
   }, [props.playback.changed]);
 

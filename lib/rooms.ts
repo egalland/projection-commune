@@ -1,15 +1,14 @@
-import { and, desc, eq, gt, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
+import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
 import { availableRates, positionAt, reactions, videoId, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
 
 class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-const presenceWindow = 18000;
-const roomLifetime = 30 * 24 * 3600 * 1000;
-const roomFields = { code: rooms.code, host: rooms.host, version: rooms.version, state: rooms.state };
+const roomFields = { code: rooms.code, host: rooms.host, version: rooms.version, state: rooms.state, listed: rooms.listed };
 type RoomRow = Pick<typeof rooms.$inferSelect, keyof typeof roomFields>;
 
 export function fail(error: unknown) {
@@ -60,23 +59,12 @@ function parseState(raw: string): Salon {
 
 async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Snapshot> {
   const now = Date.now();
-  const people = await getDb().select({
-    name: members.name, token: members.token,
-    cursorX: members.cursorX, cursorY: members.cursorY, cursorAt: members.cursorAt,
-  })
+  const people = await getDb().select({ name: members.name, token: members.token })
     .from(members).where(and(eq(members.code, room.code), or(gt(members.seenAt, now - presenceWindow), eq(members.token, token))))
     .orderBy(desc(members.seenAt)).limit(50);
   const own = people.find((person) => person.token === token);
   if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
   const host = room.host === token;
-  const cursors = await Promise.all(people.flatMap((person) => {
-    if (person.token === token || !person.cursorAt || person.cursorAt <= now - 2400
-      || person.cursorX === null || person.cursorY === null) return [];
-    const { name, cursorX, cursorY } = person;
-    return [crypto.subtle.digest("SHA-256", new TextEncoder().encode(person.token)).then((digest) => ({
-      id: Array.from(new Uint8Array(digest.slice(0, 8)), (byte) => byte.toString(16).padStart(2, "0")).join(""), name, x: cursorX / 10000, y: cursorY / 10000,
-    }))];
-  }));
   const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
   return {
     code: room.code, now: Date.now(), version: room.version, host,
@@ -84,7 +72,7 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
     people: people.filter((person) => person.token === token || Boolean(person.name)).map((person) => ({
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
-    cursors,
+    listed: room.listed === true,
     voted: state.queue.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
     state: {
       ...state,
@@ -107,13 +95,22 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
     title, current: null, playback: { position: 0, playing: false, changed: now, rate: 1 },
     queue: [], history: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
   };
-  const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now };
+  const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now, activeAt: now, listed: input.listed === true };
   await db.batch([
-    db.delete(rooms).where(lt(rooms.updatedAt, now - roomLifetime)),
     db.insert(rooms).values(room),
     db.insert(members).values({ code, token, name, seenAt: now }),
   ]);
   return snapshot(room, token, state);
+}
+
+export async function listRooms(now = Date.now()): Promise<ActiveRoom[]> {
+  const cutoff = now - directoryLifetime;
+  const viewers = sql<number>`(select count(*) from ${members} as present
+    where present.code = "rooms"."code" and present.seen_at > ${now - presenceWindow})`;
+  const result = await getDb().select({
+    code: rooms.code, title: sql<string>`json_extract(${rooms.state}, '$.title')`, activeAt: rooms.activeAt, viewers,
+  }).from(rooms).where(and(eq(rooms.listed, true), gt(rooms.activeAt, cutoff))).orderBy(desc(viewers), desc(rooms.activeAt));
+  return result.flatMap((room) => room.activeAt === null ? [] : [{ ...room, activeAt: room.activeAt }]);
 }
 
 export async function getRoom(code: string, token: string) {
@@ -199,6 +196,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     }
     case "rate": {
       if (!state.current || state.current.key !== input.key || typeof input.rate !== "number" || !state.rates.includes(input.rate)) return false;
+      if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
       if (state.playback.rate === input.rate && state.preferredRate === input.rate) return false;
       state.preferredRate = input.rate;
       state.playback = { ...state.playback, position: positionAt(state.playback, now), changed: now, rate: input.rate };
@@ -281,17 +279,34 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const name = label(input.name, 28);
     if (!name) throw new RequestError(400, "Choisis un pseudo pour entrer.");
     const seenAt = Date.now();
-    await db.insert(members).values({ code, token, name, seenAt }).onConflictDoUpdate({
-      target: [members.code, members.token], set: { name, seenAt },
-    });
+    await db.batch([
+      db.insert(members).values({ code, token, name, seenAt }).onConflictDoUpdate({
+        target: [members.code, members.token], set: { name, seenAt },
+      }),
+      db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${seenAt})` }).where(eq(rooms.code, code)),
+    ]);
     return getRoom(code, token);
   }
   const own = await db.select({ name: members.name }).from(members)
     .where(and(eq(members.code, code), eq(members.token, token))).get();
   if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
   if (input.action === "leave" || input.action === "presence") {
-    await db.update(members).set(input.action === "leave" ? { seenAt: 0, cursorAt: null } : { seenAt: Date.now() })
+    const now = Date.now();
+    const update = db.update(members)
+      .set(input.action === "leave" ? { seenAt: 0, cursorAt: null, cursorShared: false } : { seenAt: now })
       .where(and(eq(members.code, code), eq(members.token, token)));
+    if (input.action === "leave") await update;
+    else await db.batch([
+      update,
+      db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code)),
+    ]);
+    return getRoom(code, token);
+  }
+  if (input.action === "listing") {
+    if (room.host !== token) throw new RequestError(403, "Seul l’hôte peut modifier la visibilité du salon.");
+    if (typeof input.listed !== "boolean") throw new RequestError(400, "Visibilité invalide.");
+    const now = Date.now();
+    await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
   const clip = input.action === "add" ? await clipFor(input.url, own.name) : undefined;
@@ -300,25 +315,13 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const state = parseState(latest.state);
     if (!apply(state, input, token, own.name, latest.host === token, clip)) return snapshot(latest, token, state);
     const version = latest.version + 1;
-    const write = await db.update(rooms).set({ version, state: JSON.stringify(state), updatedAt: Date.now() })
+    const now = Date.now();
+    const write = await db.update(rooms).set({
+      version, state: JSON.stringify(state), updatedAt: now,
+      ...(input.action !== "video-info" ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
+    })
       .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();
     if (write) return snapshot({ ...latest, version }, token, state);
   }
   throw new RequestError(409, "Plusieurs actions ont eu lieu en même temps. Réessaie.");
-}
-
-export async function publishCursor(code: string, token: string, input: Record<string, unknown>) {
-  if (!/^[a-f0-9]{12}$/.test(code)) throw new RequestError(404, "Ce salon est introuvable.");
-  const x = input.x;
-  const y = input.y;
-  const visible = typeof x === "number" && typeof y === "number" && x >= 0 && x <= 1 && y >= 0 && y <= 1;
-  const now = Date.now();
-  await getDb().update(members).set({
-    cursorX: visible ? Math.round(x * 10000) : null,
-    cursorY: visible ? Math.round(y * 10000) : null,
-    cursorAt: visible ? now : null,
-    seenAt: now,
-  }).where(and(eq(members.code, code), eq(members.token, token),
-    or(lt(members.cursorAt, now - 200), input.hidden === true ? gt(members.cursorAt, 0) : undefined, isNull(members.cursorAt)),
-  ));
 }
