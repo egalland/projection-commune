@@ -50,6 +50,13 @@
       "when": 1796244050488,
       "tag": "0006_special_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796244952240,
+      "tag": "0007_cursor_size",
+      "breakpoints": true
     }
   ]
 }

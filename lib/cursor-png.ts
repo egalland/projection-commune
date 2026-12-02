@@ -1,5 +1,8 @@
 export const cursorEdge = 45;
-export const maxSharedCursorBytes = 12 * 1024;
+export const defaultCursorSize = 40;
+export const minCursorSize = 16;
+export const maxCursorSize = 100;
+export const maxSharedCursorBytes = 48 * 1024;
 export const cursorImageId = /^[a-f0-9]{32}$/;
 const signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -14,7 +17,7 @@ export function pngDimensions(bytes: Uint8Array) {
 
 export function isSharedCursorPng(bytes: Uint8Array) {
   const size = pngDimensions(bytes);
-  if (!size || bytes.length > maxSharedCursorBytes || Math.max(size.width, size.height) > cursorEdge) return false;
+  if (!size || bytes.length > maxSharedCursorBytes || Math.max(size.width, size.height) > maxCursorSize) return false;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // Only serve static PNGs. Refuse truncated chunks, animation, and trailing data.
   let pixels = false;

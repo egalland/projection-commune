@@ -1,9 +1,9 @@
-import { cursorEdge, cursorPngBytes, pngDimensions } from "@/lib/cursor-png";
+import { maxCursorSize, cursorPngBytes, pngDimensions } from "@/lib/cursor-png";
 
-export async function makeCursorPng(file: Blob) {
+export async function makeCursorPng(file: Blob, edge = maxCursorSize) {
   const size = pngDimensions(new Uint8Array(await file.slice(0, 33).arrayBuffer()));
   if (!size) throw new Error("Choisis un fichier PNG valide.");
-  const scale = cursorEdge / Math.max(size.width, size.height);
+  const scale = edge / Math.max(size.width, size.height);
   const width = Math.max(1, Math.round(size.width * scale));
   const height = Math.max(1, Math.round(size.height * scale));
   const bitmap = await createImageBitmap(file, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" })

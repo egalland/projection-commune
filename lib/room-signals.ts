@@ -1,4 +1,4 @@
-import { cursorImageId } from "./cursor-png";
+import { cursorImageId, maxCursorSize, minCursorSize } from "./cursor-png";
 
 export const signalZones = ["page", "header", "footer", "heading", "stage", "player", "details", "reactions", "video", "queue", "settings", "preferences"] as const;
 export type SignalZone = typeof signalZones[number];
@@ -51,10 +51,10 @@ export const cursorAnimations = {
 } as const;
 export type CursorSkin = keyof typeof cursorSkins;
 export type CursorAnimation = keyof typeof cursorAnimations;
-export type CursorAppearance = { skin: CursorSkin; animation: CursorAnimation; image?: string };
+export type CursorAppearance = { skin: CursorSkin; animation: CursorAnimation; image?: string; size?: number };
 export const defaultAppearance: CursorAppearance = { skin: "mint", animation: "none" };
 
-export type RoomCursor = SignalPoint & { id: string; name: string; skin?: CursorSkin; animation?: CursorAnimation; image?: string };
+export type RoomCursor = SignalPoint & { id: string; name: string } & Partial<CursorAppearance>;
 export type RoomSignals = { now: number; cursors: RoomCursor[]; effects: RoomEffect[] };
 export type ActiveRoom = { code: string; title: string; viewers: number; activeAt: number };
 
@@ -97,11 +97,12 @@ export function effectSelection(value: unknown): EffectKind[] | null {
 
 export function readAppearance(value: unknown): CursorAppearance | null {
   if (!value || typeof value !== "object") return null;
-  const { skin, animation, image } = value as Partial<CursorAppearance>;
+  const { skin, animation, image, size } = value as Partial<CursorAppearance>;
   if (typeof skin !== "string" || !Object.hasOwn(cursorSkins, skin)
     || typeof animation !== "string" || !Object.hasOwn(cursorAnimations, animation)) return null;
   if (image !== undefined && (typeof image !== "string" || !cursorImageId.test(image))) return null;
-  return image ? { skin, animation, image } : { skin, animation };
+  if (size !== undefined && (!Number.isInteger(size) || size < minCursorSize || size > maxCursorSize)) return null;
+  return { skin, animation, image, size };
 }
 
 export function decodeEffectKinds(serialized: string | null, kind: EffectKind) {

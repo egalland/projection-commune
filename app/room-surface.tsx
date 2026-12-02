@@ -6,7 +6,7 @@ import {
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, pngDimensions } from "@/lib/cursor-png";
+import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCursorSize, maxCursorSize, minCursorSize, pngDimensions } from "@/lib/cursor-png";
 import { makeCursorPng } from "./cursor-png";
 import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
@@ -40,6 +40,7 @@ export function RoomSignalSettings() {
   const [pngError, setPngError] = useState("");
   if (!value) return null;
   const { prefs, setPreference, setAppearance, setCursorPng } = value;
+  const size = prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize);
   return <section className="settings-card signal-settings" data-signal-zone="preferences">
     <div className="signal-settings-title"><div className="settings-icon"><MousePointer2 size={19}/></div><b>Curseurs et effets</b></div>
     <label><span>Partager mon curseur</span><input type="checkbox" role="switch" checked={prefs.share} onChange={(event) => setPreference("share", event.target.checked)}/></label>
@@ -54,6 +55,10 @@ export function RoomSignalSettings() {
         const appearance = readAppearance({ ...prefs.appearance, animation: event.target.value });
         if (appearance) setAppearance(appearance);
       }}>{Object.entries(cursorAnimations).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      <label className="cursor-size">Taille du curseur <span>{size} px</span>
+        <input type="range" min={minCursorSize} max={maxCursorSize} value={size} aria-label="Taille du curseur" aria-valuetext={`${size} pixels`}
+          onChange={(event) => setAppearance({ ...prefs.appearance, size: Number(event.currentTarget.value) })}/>
+      </label>
       <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance} imageSrc={prefs.png} preview/><span>Aperçu</span></div>
     </div>
     <div className="cursor-png-settings">
@@ -68,7 +73,7 @@ export function RoomSignalSettings() {
           catch (error) { setPngError(error instanceof Error ? error.message : "Impossible de lire ce PNG."); }
           finally { setReadingPng(false); }
         }}/></label>
-      <small id="cursor-png-limit">Ton PNG est redimensionné automatiquement à {cursorEdge} px de côté au maximum.</small>
+      <small id="cursor-png-limit">Ton PNG est redimensionné à la taille choisie.</small>
       {prefs.png && <button className="button secondary" type="button" onClick={() => { setPngError(""); setCursorPng(""); }}>Retirer le PNG</button>}
       {pngError && <p role="alert">{pngError}</p>}
     </div>
@@ -95,16 +100,18 @@ export function RoomVideoEffectTarget() {
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
 
-function CursorGlyph({ skin, animation, imageSrc, preview = false }: {
-  skin?: CursorSkin; animation?: CursorAnimation; imageSrc?: string; preview?: boolean;
+function CursorGlyph({ skin, animation, size, imageSrc, preview = false }: {
+  skin?: CursorSkin; animation?: CursorAnimation; size?: number; imageSrc?: string; preview?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState("");
   const showImage = Boolean(imageSrc && imageSrc !== failedSrc);
   const appearance = readAppearance({ skin, animation }) ?? defaultAppearance;
+  const edge = size ?? (imageSrc ? cursorEdge : defaultCursorSize);
   const Icon = cursorIcons[appearance.skin];
   return <span className="cursor-icon" data-cursor-skin={appearance.skin} data-cursor-animation={appearance.animation}
     data-cursor-image={showImage || undefined}
-    style={{ "--cursor-color": cursorSkins[appearance.skin].color } as React.CSSProperties}>
+    style={{ "--cursor-color": cursorSkins[appearance.skin].color,
+      "--cursor-render-size": `${edge}px`, "--cursor-scale": edge / 32 } as React.CSSProperties}>
     {appearance.animation !== "none" && (appearance.animation !== "trail" || preview) && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
     {showImage ? <img src={imageSrc} alt="" draggable={false} onError={() => setFailedSrc(imageSrc || "")}/>
       : <><Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/></>}
@@ -138,12 +145,13 @@ function markerPosition(root: HTMLElement, point: SignalPoint) {
     screenX: zone.left + zone.width * point.x, screenY: zone.top + zone.height * point.y };
 }
 
-function Marker({ root, point, children, className, trailColor }: {
+function Marker({ root, point, children, className, trailColor, cursorSize = defaultCursorSize }: {
   root: RefObject<HTMLElement | null>;
   point: SignalPoint;
   children: ReactNode;
   className: string;
   trailColor?: string;
+  cursorSize?: number;
 }) {
   const marker = useRef<HTMLSpanElement>(null);
   const trail = useRef<(HTMLSpanElement | null)[]>([]);
@@ -164,8 +172,8 @@ function Marker({ root, point, children, className, trailColor }: {
       return;
     }
     element.hidden = false;
-    element.dataset.labelSide = current.screenX > document.documentElement.clientWidth - 180 ? "left" : "right";
-    element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 50 ? "up" : "down";
+    element.dataset.labelSide = current.screenX > document.documentElement.clientWidth - 155 - cursorSize * .58 ? "left" : "right";
+    element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 22 - cursorSize * .73 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
     const previous = last.current;
     const follow = Boolean(animate && previous && (previous.zone === point.zone
@@ -196,7 +204,7 @@ function Marker({ root, point, children, className, trailColor }: {
     last.current = { ...current, zone: point.zone };
   }
 
-  useLayoutEffect(() => position(true), [root, point.zone, point.x, point.y]);
+  useLayoutEffect(() => position(true), [root, point.zone, point.x, point.y, cursorSize]);
   useLayoutEffect(() => {
     const boundary = root.current;
     if (!boundary) return;
@@ -212,13 +220,13 @@ function Marker({ root, point, children, className, trailColor }: {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("projection-layout", onScroll);
     };
-  }, [root, point.zone]);
+  }, [root, point.zone, cursorSize]);
 
   return <>
     {trailColor && Array.from({ length: trailSegments }, (_, index) =>
       <span key={index} ref={(node) => { trail.current[index] = node; }} className="cursor-path"
         style={{ "--cursor-color": trailColor } as React.CSSProperties}/>)}
-    <span ref={marker} className={className}>{children}</span>
+    <span ref={marker} className={className} style={{ "--cursor-size": `${cursorSize}px` } as React.CSSProperties}>{children}</span>
   </>;
 }
 
@@ -265,6 +273,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const prefsRef = useRef<Prefs>(defaultPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [nativePng, setNativePng] = useState<{ source: string; data: string } | null>(null);
   const [sharingReady, setSharingReady] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
@@ -299,13 +308,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   }
 
   useEffect(() => {
-    let active = true;
     try {
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
       const bytes = cursorPngBytes(saved.png);
-      const size = bytes && pngDimensions(bytes);
-      const { skin, animation } = readAppearance(saved.appearance) ?? defaultAppearance;
-      appearanceRef.current = { skin, animation };
+      const { skin, animation, size } = readAppearance(saved.appearance) ?? defaultAppearance;
+      appearanceRef.current = { skin, animation, size };
       receivesEffects.current = saved.effects !== false;
       prefsRef.current = {
         share: saved.share === true,
@@ -315,16 +322,26 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         png: bytes ? saved.png : "",
       };
       setPrefs(prefsRef.current);
-      if (bytes && size && Math.max(size.width, size.height) < cursorEdge) {
-        const previous = prefsRef.current.png;
-        void makeCursorPng(new Blob([bytes], { type: "image/png" })).then((png) => {
-          if (active && prefsRef.current.png === previous) setCursorPng(png);
-        }).catch(() => {});
-      }
     } catch { setPrefs(defaultPrefs); }
     setPrefsLoaded(true);
-    return () => { active = false; };
   }, []);
+
+  const nativeSize = prefs.appearance.size ?? cursorEdge;
+  useEffect(() => {
+    const source = prefs.png;
+    const bytes = cursorPngBytes(source);
+    if (!bytes) return;
+    const dimensions = pngDimensions(bytes);
+    if (dimensions && Math.max(dimensions.width, dimensions.height) === nativeSize) {
+      setNativePng({ source, data: source });
+      return;
+    }
+    let active = true;
+    void makeCursorPng(new Blob([bytes], { type: "image/png" }), nativeSize).then((data) => {
+      if (active) setNativePng({ source, data });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [prefs.png, nativeSize]);
 
   function setPreference(name: "share" | "cursors" | "effects", value: boolean) {
     if (name === "effects") receivesEffects.current = value;
@@ -548,7 +565,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         if (prefs.cursors) setCursors((previous) =>
           previous.length === result.cursors.length && previous.every((cursor, index) => {
             const next = result.cursors[index];
-            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y && cursor.skin === next.skin && cursor.animation === next.animation && cursor.image === next.image;
+            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y && cursor.skin === next.skin && cursor.animation === next.animation && cursor.image === next.image && cursor.size === next.size;
           }) ? previous : result.cursors);
         if (prefs.effects) receiveEffects(result.effects, result.now);
       } catch {
@@ -738,15 +755,16 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
       onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
-      style={prefs.png ? { cursor: `url("${prefs.png}") 0 0, auto` } : undefined}
+      style={prefs.png && nativePng?.source === prefs.png ? { cursor: `url("${nativePng.data}") 0 0, auto` } : undefined}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
         {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
+          cursorSize={cursor.size ?? (cursor.image ? cursorEdge : defaultCursorSize)}
           trailColor={prefs.effects && (cursor.animation === "trail" || cursor.animation === "comet")
             ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
-          <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}
+          <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"} size={cursor.size}
             imageSrc={cursor.image ? `${cursorImagePath(code)}?${new URLSearchParams({ id: cursor.id, v: cursor.image })}` : undefined}/>
           <b>{cursor.name}</b>
         </Marker>)}

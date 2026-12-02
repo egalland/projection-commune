@@ -532,19 +532,19 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-cursor { z-index: 1; color: #172836; }
 .cursor-icon {
   display: block; position: absolute; width: 32px; height: 32px;
-  transform: scale(1.25) translate(-7px, -4px); transform-origin: top left;
+  transform: scale(var(--cursor-scale, 1.25)) translate(-7px, -4px); transform-origin: top left;
 }
 .cursor-icon svg { position: absolute; inset: 0; stroke-linejoin: round; }
-.cursor-icon[data-cursor-image] { transform: none; width: 45px; height: 45px; }
+.cursor-icon[data-cursor-image] { transform: none; width: var(--cursor-render-size, 45px); height: var(--cursor-render-size, 45px); }
 .cursor-icon img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: top left;
   filter: drop-shadow(0 1px 2px #000b); pointer-events: none;
 }
 .cursor-preview .cursor-icon img { object-position: center; }
-.cursor-preview .cursor-icon[data-cursor-image] { left: 50%; translate: -50% 0; }
+.cursor-preview .cursor-icon[data-cursor-image] { transform: translateX(-50%); }
 .cursor-outline { stroke: #08111d; stroke-width: 5px; fill: #faffff; }
 .cursor-fill { stroke: #fff; stroke-width: 1.65px; fill: var(--cursor-color, #6cfed9); filter: drop-shadow(0 1px 3px #000b); }
-.room-cursor b { display: block; position: absolute; top: 29px; left: 23px; width: max-content; max-width: min(152px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid #f1fffd; border-radius: 6px; background: #102033; color: #fff; box-shadow: 0 2px 6px #000c; font-size: 13px; font-weight: 750; line-height: 1.2; }
+.room-cursor b { display: block; position: absolute; top: calc(var(--cursor-size, 40px) * .73); left: calc(var(--cursor-size, 40px) * .58); width: max-content; max-width: min(152px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid #f1fffd; border-radius: 6px; background: #102033; color: #fff; box-shadow: 0 2px 6px #000c; font-size: 13px; font-weight: 750; line-height: 1.2; }
 .room-cursor[data-label-side="left"] b { right: 6px; left: auto; }
 .room-cursor[data-label-height="up"] b { top: auto; bottom: 5px; }
 .player-details { flex-wrap: wrap; }
@@ -555,11 +555,14 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .video-effect-target:focus-visible { outline-offset: -5px; }
 
 
-.cursor-personalization { display: grid; grid-template-columns: 1fr auto; gap: 4px 9px; align-items: center; border-top: 1px solid var(--border); padding-block: 8px 3px; }
+.cursor-personalization { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 9px; align-items: center; border-top: 1px solid var(--border); padding-block: 8px 3px; }
 .signal-settings .cursor-personalization label { display: grid; justify-content: stretch; grid-column: 1; gap: 4px; border: 0; padding: 0; cursor: default; }
-.cursor-personalization select { width: 100%; min-height: 34px; padding: 5px; font-size: 14px; }
-.cursor-preview { grid-column: 2; grid-row: 1 / span 2; min-width: 67px; min-height: 82px; position: relative; overflow: hidden; border: 1px solid #514367; border-radius: 9px; background: radial-gradient(ellipse at 50% 35%,#3b2e59,#1b1529 82%); display: grid; place-items: end center; padding-bottom: 6px; font-size: 11px; color: #d7c9e8; }
-.cursor-preview .cursor-icon { top: 16px; left: 22px; }
+.cursor-personalization select { width: 100%; min-width: 0; min-height: 34px; padding: 5px; font-size: 14px; }
+.cursor-preview { grid-column: 2; grid-row: 1 / span 3; min-width: 110px; min-height: 125px; position: relative; overflow: hidden; border: 1px solid #514367; border-radius: 9px; background: radial-gradient(ellipse at 50% 35%,#3b2e59,#1b1529 82%); display: grid; place-items: end center; padding-bottom: 5px; font-size: 11px; color: #d7c9e8; }
+.cursor-preview .cursor-icon { top: 6px; left: 50%; transform: translateX(calc(var(--cursor-render-size) * -.5)) scale(var(--cursor-scale)); }
+.cursor-personalization .cursor-size { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.cursor-size span { color: var(--lime); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cursor-size input { grid-column: 1 / -1; width: 100%; min-width: 0; accent-color: var(--lime); }
 .cursor-png-settings {
   display: grid; gap: 6px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--border);
 }
