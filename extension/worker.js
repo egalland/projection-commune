@@ -117,7 +117,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   void handleMessage(message, sender).then(
     (room) => respond({ ok: true, room }),
-    (error) => respond({ ok: false, error: error.message || "Impossible de joindre Projection commune." }),
+    (error) => respond({ ok: false, error: error.message || "Impossible de joindre La commune." }),
   );
   return true;
 });

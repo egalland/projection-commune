@@ -1,4 +1,4 @@
-PROJECTION COMMUNE — VLC DIRECT
+LA COMMUNE — VLC DIRECT
 
 Sur le PC Windows qui partage :
 1. Décompresser l’archive, puis lancer « Lancer VLC direct.cmd ».

@@ -464,9 +464,9 @@ const server = createServer(async (request, response) => {
 if (import.meta.main) {
   server.listen(port, loopback, () => {
     console.log("");
-    console.log("Projection commune — Assistant VLC");
+    console.log("La commune — Assistant VLC");
     console.log("Code de connexion : " + key);
-    console.log("Saisis ce code dans Projection commune → VLC direct. Garde cette fenêtre ouverte.");
+    console.log("Saisis ce code dans La commune → VLC direct. Garde cette fenêtre ouverte.");
     console.log("");
   });
   server.on("error", (error) => { console.error("Impossible de démarrer l’assistant :", error.message); process.exitCode = 1; });

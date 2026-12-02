@@ -1,8 +1,8 @@
-# Projection commune
+# La commune
 
 Regardez la même vidéo à plusieurs dans un salon. Les participants partagent la lecture, la pause, la position et la vitesse, et peuvent discuter pendant la séance.
 
-[Ouvrir Projection commune](https://projection-commune.emmanuel-galland117.chatgpt.site/)
+[Ouvrir La commune](https://projection-commune.emmanuel-galland117.chatgpt.site/)
 
 ## Créer un salon
 
@@ -16,7 +16,7 @@ Le mode plein écran garde les commandes et les panneaux de playlist et de discu
 
 1. [Télécharge l’extension pour Chrome, Edge ou Brave](https://projection-commune.emmanuel-galland117.chatgpt.site/extension-projection-commune.zip) et suis le [guide d’installation](extension/README.md).
 2. Associe l’extension au salon avec son lien d’invitation ou son code.
-3. Clique sur le **+** d’une miniature YouTube pour ajouter la vidéo sans l’ouvrir. Le bouton est également disponible sur la page de lecture.
+3. Clique sur le **+** d’une miniature YouTube ou de son aperçu pour ajouter la vidéo sans l’ouvrir. Le bouton est également disponible sur la page de lecture.
 
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 

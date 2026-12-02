@@ -20,7 +20,7 @@ let refreshing = false;
 
 async function command(message) {
   const answer = await chrome.runtime.sendMessage(message);
-  if (!answer?.ok) throw new Error(answer?.error || "Impossible de joindre Projection commune.");
+  if (!answer?.ok) throw new Error(answer?.error || "Impossible de joindre La commune.");
   return answer.room;
 }
 

@@ -626,7 +626,7 @@ export default function Page() {
       <header className="topbar" data-signal-zone="header">
         <div className="nav shell">
           <a className="brand" href="/" onClick={(event) => { if (room) { event.preventDefault(); setNotice("Utilise Quitter pour revenir à l’accueil."); } }}>
-            <span className="brand-glyph"><Play size={20} fill="currentColor"/></span><span>Projection<span className="brand-accent">.</span><small>commune</small></span>
+            <span className="brand-glyph"><Play size={20} fill="currentColor"/></span><span>La <small>commune</small></span>
           </a>
           <div className="nav-actions">
             <button type="button" className="button secondary rooms-nav" onClick={() => openDialog("rooms")}><Users size={17}/> Salons</button>
@@ -924,7 +924,7 @@ export default function Page() {
             {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
             <button type="button" className="button primary" disabled={!playlistIds?.length || busy} onClick={() => void importPlaylist()}>{busy ? "Import…" : "Ajouter à la file"}</button>
           </> : dialog === "vlc" ? <>
-            <p>Choisis un ou plusieurs films sur ton PC. Projection commune transmet les passages demandés entre navigateurs, sans enregistrer le film sur le site.</p>
+            <p>Choisis un ou plusieurs films sur ton PC. La commune transmet les passages demandés entre navigateurs, sans enregistrer le film sur le site.</p>
             <a className="button secondary" href="/assistant-vlc-windows.zip" download>Télécharger l’assistant VLC pour Windows</a>
             <p>Décompresse l’archive, lance l’assistant et colle son code. Les pistes du MKV et les SRT associés sont disponibles sous le lecteur.</p>
             <form onSubmit={shareFromVlc}>

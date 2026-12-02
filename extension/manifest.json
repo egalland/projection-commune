@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Projection commune",
-  "version": "1.1.0",
-  "description": "Ajoutez des vidéos YouTube à la playlist partagée de votre salon Projection commune.",
+  "name": "La commune",
+  "version": "1.1.1",
+  "description": "Ajoutez des vidéos YouTube à la playlist partagée de votre salon La commune.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": {
-    "default_title": "Playlist Projection commune",
+    "default_title": "Playlist La commune",
     "default_popup": "popup.html",
     "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
   },

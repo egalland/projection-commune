@@ -17,7 +17,7 @@
 .projection-extension-thumbnail-host { position: relative; }
 .projection-extension-thumbnail {
   position: absolute;
-  z-index: 3;
+  z-index: 100;
   display: grid;
   place-items: center;
   width: 30px;
@@ -31,6 +31,7 @@
   font: 800 21px/1 system-ui, sans-serif;
   cursor: pointer;
 }
+.projection-extension-preview { left: 6px; top: 6px; }
 .projection-extension-thumbnail[hidden] { display: none; }
 .projection-extension-thumbnail:hover, .projection-extension-thumbnail:focus-visible { color: #17200d; background: #dafa86; }
 .projection-extension-thumbnail:focus-visible { outline: 2px solid white; outline-offset: 2px; }
