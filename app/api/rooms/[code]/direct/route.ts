@@ -29,7 +29,12 @@ function isFilm(entry: unknown): entry is DirectFile {
   return typeof film.id === "string" && directIdPattern.test(film.id) && typeof film.name === "string" &&
     film.name.trim().length > 0 && film.name.length <= 150 && typeof film.size === "number" &&
     Number.isSafeInteger(film.size) && film.size > 0 && typeof film.duration === "number" &&
-    Number.isFinite(film.duration) && film.duration > 0 && film.duration <= 43200 && typeof film.audio === "boolean";
+    Number.isFinite(film.duration) && film.duration > 0 && film.duration <= 43200 && typeof film.audio === "boolean" &&
+    (film.audioTracks === undefined || Array.isArray(film.audioTracks) && film.audioTracks.length <= 96 &&
+      film.audioTracks.every((track, index) => track?.id === index && typeof track.default === "boolean" &&
+        typeof track.label === "string" && track.label.length > 0 && track.label.length <= 80)) &&
+    (film.subtitles === undefined || Array.isArray(film.subtitles) && film.subtitles.length <= 20 &&
+      film.subtitles.every((label) => typeof label === "string" && label.length > 0 && label.length <= 80));
 }
 
 export async function GET(request: Request, { params }: Context) {
@@ -54,7 +59,7 @@ export async function POST(request: Request, { params }: Context) {
     const { code } = await params;
     const token = sessionToken(request);
     const sender = await address(code, token);
-    const data = await readInput(request, 38_000);
+    const data = await readInput(request, 320_000);
     if (data.action === "publish") {
       if (!Array.isArray(data.files) || !data.files.length || data.files.length > 20 || !data.files.every(isFilm) ||
           new Set(data.files.map((film: DirectFile) => film.id)).size !== data.files.length) {
@@ -62,7 +67,9 @@ export async function POST(request: Request, { params }: Context) {
       }
       const clips: Clip[] = data.files.map((film: DirectFile) => ({
         key: film.id, id: film.id, title: film.name.trim(), start: 0, by: "", votes: [],
-        direct: { owner: sender, duration: film.duration, audio: film.audio },
+        direct: { owner: sender, duration: film.duration, audio: film.audio,
+          audioTracks: film.audioTracks?.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })),
+          subtitles: film.subtitles },
       }));
       return Response.json(await updateRoom(code, token, { action: "add-direct" }, clips), { headers });
     }

@@ -52,7 +52,11 @@ export function startDirectBuffer(
         // A seek during a transfer gives the new vicinity priority.
         if (Math.abs(Math.floor(position() / segmentDuration) - needed) > 5) continue;
         await slot(buffer, signal, () => {
-          buffer.timestampOffset = needed * segmentDuration;
+          const start = needed * segmentDuration;
+          buffer.appendWindowStart = 0;
+          buffer.appendWindowEnd = Math.min(duration, start + segmentDuration);
+          buffer.appendWindowStart = start;
+          buffer.timestampOffset = start;
           buffer.appendBuffer(data);
         });
         loaded.add(needed);

@@ -12,6 +12,8 @@ type Props = {
   code: string; id: string; title: string; playback: Playback; offset: number; volume: number;
   directClip?: Clip;
   localKey?: string | null;
+  audioTrack?: number;
+  subtitleTrack?: number;
   getToken(): string;
   onReading(value: PlayerReading): void;
   onEnded(duration: number): void;
@@ -25,6 +27,9 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   const latest = useRef(props);
   const [url, setUrl] = useState("");
   const [vlcHost, setVlcHost] = useState(false);
+  const [directLink, setDirectLink] = useState<ReturnType<typeof connectDirect> | null>(null);
+  const [captionUrl, setCaptionUrl] = useState("");
+  const refreshVlc = useRef<(() => Promise<void>) | null>(null);
   const applied = useRef<number | null>(null);
   const attemptedPlay = useRef<number | null>(null);
   const localCommandUntil = useRef(0);
@@ -63,8 +68,9 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
       applied.current = playback.changed;
       if (changed) { localCommandUntil.current = 0; manualTarget.current = null; }
       const target = Math.max(0, Math.min(node.duration, positionAt(playback, now + offset)));
-      const tolerance = playback.playing ? 0.85 : 0.15;
-      if (!node.seeking && (target < node.duration || !playback.playing) &&
+      const tolerance = playback.playing ? (latest.current.directClip ? 0.55 : 0.85) : 0.15;
+      if (!node.seeking && (changed || force || node.readyState >= 2 || !playback.playing) &&
+          (target < node.duration || !playback.playing) &&
           Math.abs(node.currentTime - target) > (changed ? 0.12 : tolerance) &&
           (force || changed || now - lastSeek.current >= 650)) {
         node.currentTime = target;
@@ -119,26 +125,20 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
       window.clearInterval(timer);
       return;
     }
-    const source = new MediaSource();
-    const objectUrl = URL.createObjectURL(source);
     const link = connectDirect(props.code, clip, props.getToken(), localKey, (message) => latest.current.onError(message));
-    const roomPosition = () => {
-      const { playback, offset } = latest.current;
-      return manualTarget.current !== null && Date.now() < localCommandUntil.current
-        ? manualTarget.current
-        : positionAt(playback, Date.now() + offset);
-    };
+    setDirectLink(link);
     let activeVlc = false;
     let updatingVlc = false;
     let reportedVlc = false;
     async function updateVlc() {
       if (!activeVlc || !localKey || updatingVlc) return;
       updatingVlc = true;
-      const { playback } = latest.current;
+      const { playback, audioTrack, subtitleTrack, offset } = latest.current;
       try {
         await companionPost("/vlc", localKey, {
-          id: clip!.id, position: Math.min(direct!.duration, Math.max(0, roomPosition())),
+          id: clip!.id, position: Math.min(direct!.duration, Math.max(0, positionAt(playback, Date.now() + offset))),
           playing: playback.playing, rate: playback.rate, revision: playback.changed,
+          audio: audioTrack, subtitle: subtitleTrack,
         }, controller.signal);
         reportedVlc = false;
       } catch (error) {
@@ -148,26 +148,65 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
         }
       } finally { updatingVlc = false; }
     }
-    const closeBuffer = startDirectBuffer(source, direct.duration, direct.audio, link.segment, roomPosition,
-      (message) => latest.current.onError(message));
-    setUrl(objectUrl);
+    refreshVlc.current = updateVlc;
     void link.ready.then(({ host }) => {
       if (controller.signal.aborted) return;
       activeVlc = host;
       setVlcHost(host);
       if (host) void updateVlc();
     }).catch(() => {});
-    const vlcTimer = window.setInterval(updateVlc, 950);
+    const vlcTimer = window.setInterval(updateVlc, 600);
     return () => {
       controller.abort();
       window.clearInterval(timer);
       window.clearInterval(vlcTimer);
-      closeBuffer();
+      refreshVlc.current = null;
+      setDirectLink((current) => current === link ? null : current);
       link.close();
-      URL.revokeObjectURL(objectUrl);
       if (activeVlc && localKey) void companionPost("/stop", localKey, { id: clip.id }).catch(() => {});
     };
   }, [props.code, props.id, props.getToken, props.directClip?.key, props.localKey]);
+
+  useEffect(() => {
+    const direct = props.directClip?.direct;
+    if (!direct || !directLink) return;
+    const source = new MediaSource();
+    const objectUrl = URL.createObjectURL(source);
+    applied.current = null;
+    attemptedPlay.current = null;
+    const roomPosition = () => {
+      const { playback, offset } = latest.current;
+      return manualTarget.current !== null && Date.now() < localCommandUntil.current
+        ? manualTarget.current
+        : positionAt(playback, Date.now() + offset);
+    };
+    const closeBuffer = startDirectBuffer(source, direct.duration, direct.audio,
+      (number) => directLink.segment(number, props.audioTrack), roomPosition, (message) => latest.current.onError(message));
+    setUrl(objectUrl);
+    return () => { closeBuffer(); URL.revokeObjectURL(objectUrl); };
+  }, [directLink, props.directClip?.key, props.audioTrack]);
+
+  useEffect(() => {
+    setCaptionUrl("");
+    if (!directLink || props.subtitleTrack === undefined || props.subtitleTrack < 0) return;
+    let active = true;
+    let objectUrl: string | undefined;
+    void directLink.subtitle(props.subtitleTrack).then((content) => {
+      if (!active) return;
+      const header = new TextDecoder().decode(content.slice(0, 7));
+      if (!header.startsWith("WEBVTT")) throw new Error("Ce sous-titre n’a pas pu être lu.");
+      objectUrl = URL.createObjectURL(new Blob([content], { type: "text/vtt;charset=utf-8" }));
+      setCaptionUrl(objectUrl);
+    }).catch((error: unknown) => {
+      if (active) latest.current.onVlcError?.(error instanceof Error ? error.message : "Sous-titre indisponible.");
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [directLink, props.subtitleTrack]);
+
+  useEffect(() => { void refreshVlc.current?.(); }, [props.playback.changed, props.audioTrack, props.subtitleTrack]);
 
   useEffect(() => { sync(); }, [props.playback.changed]);
   useEffect(() => { if (video.current) video.current.volume = props.volume; }, [props.volume, url]);
@@ -175,5 +214,8 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   return <video ref={video} className="file-player" aria-label={props.title} src={url || undefined} playsInline preload="metadata" muted={vlcHost}
     onLoadedMetadata={() => sync(true)} onCanPlay={() => sync()}
     onEnded={(event) => latest.current.onEnded(event.currentTarget.duration)}
-    onError={() => { if (url) latest.current.onError("Le fichier est indisponible ou son encodage ne peut pas être lu par ce navigateur."); }}/>;
+    onError={() => { if (url) latest.current.onError("Le fichier est indisponible ou son encodage ne peut pas être lu par ce navigateur."); }}>
+    {captionUrl && <track key={captionUrl} kind="subtitles" label="Sous-titres" srcLang="und" src={captionUrl}
+      ref={(node) => { if (node) node.track.mode = "showing"; }}/>}
+  </video>;
 });

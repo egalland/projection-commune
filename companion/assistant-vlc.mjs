@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const site = "https://projection-commune.emmanuel-galland117.chatgpt.site";
@@ -28,6 +28,8 @@ let vlcProcess;
 let vlcFile;
 let vlcRevision;
 let vlcSeekAt = 0;
+let vlcAudio;
+let vlcSubtitle;
 let picking = false;
 let synchronizing = Promise.resolve();
 
@@ -53,17 +55,84 @@ function run(executable, args, { max = 4 * 1024 ** 2, milliseconds = 25_000, vis
   });
 }
 
-export async function inspectVideo(path) {
+const languages = { fra: "Français", fre: "Français", fr: "Français", eng: "Anglais", en: "Anglais",
+  spa: "Espagnol", es: "Espagnol", deu: "Allemand", ger: "Allemand", de: "Allemand",
+  ita: "Italien", it: "Italien", jpn: "Japonais", ja: "Japonais", por: "Portugais", pt: "Portugais" };
+
+function stem(path) { return basename(path, extname(path)); }
+
+function matchesMovie(video, subtitle) {
+  const name = stem(video).toLowerCase();
+  const caption = stem(subtitle).toLowerCase();
+  return caption === name || [".", " ", "_", "-"].some((separator) => caption.startsWith(name + separator));
+}
+
+function decodeSubtitle(data) {
+  if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder("utf-16le").decode(data);
+  if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder("utf-16be").decode(data);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(data); }
+  catch { return new TextDecoder("windows-1252").decode(data); }
+}
+
+export function srtToVtt(data) {
+  const text = decodeSubtitle(data).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "").trim();
+  const stamp = "(\\d{1,3}:[0-5]\\d:[0-5]\\d[,.]\\d{3})";
+  const timing = new RegExp("^" + stamp + "\\s*-->\\s*" + stamp + "(?:\\s+.*)?$");
+  const time = (value) => value.padStart(12, "0").replace(",", ".");
+  const ms = (value) => {
+    const [hours, minutes, seconds] = value.replace(",", ".").split(":").map(Number);
+    return (hours * 60 + minutes) * 60 + seconds;
+  };
+  const cues = text.split(/\n[ \t]*\n+/).flatMap((chunk) => {
+    const lines = chunk.split("\n");
+    const timingLine = /^\d+\s*$/.test(lines[0]) ? 1 : 0;
+    const match = timing.exec(lines[timingLine]?.trim() || "");
+    if (!match || ms(match[2]) <= ms(match[1])) return [];
+    const caption = lines.slice(timingLine + 1).join("\n").trim().replace(/-->/g, "→");
+    return caption ? [{ start: ms(match[1]), text: time(match[1]) + " --> " + time(match[2]) + "\n" + caption }] : [];
+  }).sort((a, b) => a.start - b.start);
+  if (!cues.length) throw new Error("Ce fichier SRT ne contient aucun sous-titre lisible.");
+  return "WEBVTT\n\n" + cues.map((cue) => cue.text).join("\n\n") + "\n";
+}
+
+async function findSubtitles(video, selected) {
+  const folder = dirname(video);
+  const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  const nearby = entries.filter((entry) => entry.isFile() && extname(entry.name).toLowerCase() === ".srt" &&
+    matchesMovie(video, entry.name)).map((entry) => join(folder, entry.name)).sort();
+  const unique = [...new Set([...selected, ...nearby])];
+  const captions = [];
+  for (const path of unique.slice(0, 20)) {
+    try {
+      if ((await stat(path)).size > 1024 ** 2) continue;
+      const vtt = srtToVtt(await readFile(path));
+      const suffix = matchesMovie(video, path) ? stem(path).slice(stem(video).length).replace(/^[ ._-]+/, "") : "";
+      const label = suffix ? languages[suffix.toLowerCase()] ?? suffix : basename(path);
+      if (Buffer.byteLength(vtt) <= 1024 ** 2) captions.push({ path, label: label.slice(0, 80), vtt });
+    } catch { /* An unreadable sidecar does not prevent the movie from opening. */ }
+  }
+  return captions;
+}
+
+export async function inspectVideo(path, selectedSubtitles = []) {
   const size = (await stat(path)).size;
   if (!size) throw new Error("Le fichier est vide.");
-  const output = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path]);
+  const output = await run(ffprobe, ["-v", "error", "-show_entries",
+    "format=duration:stream=index,codec_type,codec_name,channels:stream_disposition=default:stream_tags=language,title", "-of", "json", path]);
   const data = JSON.parse(output.toString());
   const duration = Number(data.format?.duration);
   if (!Number.isFinite(duration) || duration <= 0 || !data.streams?.some((stream) => stream.codec_type === "video")) {
     throw new Error("Ce fichier ne contient pas une piste vidéo lisible.");
   }
+  const audioTracks = data.streams.filter((stream) => stream.codec_type === "audio").map((stream, id) => {
+    const language = stream.tags?.language;
+    const name = stream.tags?.title || (language && language !== "und" ? languages[language] ?? language : "Piste " + (id + 1));
+    const details = [stream.codec_name?.toUpperCase(), stream.channels > 2 ? stream.channels + " canaux" : null].filter(Boolean).join(" · ");
+    return { id, stream: stream.index, label: (name + (details ? " · " + details : "")).slice(0, 80), default: stream.disposition?.default === 1 };
+  });
+  const captions = await findSubtitles(path, selectedSubtitles);
   return { id: randomBytes(16).toString("hex"), name: basename(path).slice(0, 150), duration, size,
-    audio: data.streams.some((stream) => stream.codec_type === "audio"), path };
+    audio: audioTracks.length > 0, audioTracks, subtitles: captions.map(({ label }) => label), captions, path };
 }
 
 async function pickFiles() {
@@ -78,24 +147,28 @@ async function pickFiles() {
       "$picker = New-Object System.Windows.Forms.OpenFileDialog",
       "$picker.Title = 'Choisir les vidéos à partager'",
       "$picker.Multiselect = $true",
-      "$picker.Filter = 'Vidéos|*.mkv;*.mp4;*.m4v;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.mpg;*.mpeg;*.wmv|Tous les fichiers|*.*'",
+      "$picker.Filter = 'Vidéos et sous-titres SRT|*.mkv;*.mp4;*.m4v;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.mpg;*.mpeg;*.wmv;*.srt|Tous les fichiers|*.*'",
       "if ($picker.ShowDialog($owner) -eq 'OK') { ConvertTo-Json -Compress -InputObject @($picker.FileNames) }",
     ].join(";\n");
     const result = await run("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", Buffer.from(powershell, "utf16le").toString("base64")],
       { visible: true, milliseconds: 300_000 });
     const picked = result.length ? JSON.parse(result.toString().trim()) : [];
+    const videos = picked.filter((path) => extname(path).toLowerCase() !== ".srt");
+    const subtitles = picked.filter((path) => extname(path).toLowerCase() === ".srt");
     const selected = [];
     const rejected = [];
-    for (const path of picked.slice(0, 20)) {
+    for (const path of videos.slice(0, 20)) {
       try {
-        const film = await inspectVideo(path);
+        const sidecars = videos.length === 1 ? subtitles : subtitles.filter((subtitle) => matchesMovie(path, subtitle));
+        const film = await inspectVideo(path, sidecars);
         files.set(film.id, film);
-        const { path: _local, ...publicFilm } = film;
-        selected.push(publicFilm);
+        const { path: _local, captions: _captions, ...publicFilm } = film;
+        selected.push({ ...publicFilm, audioTracks: film.audioTracks.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })) });
       } catch {
         rejected.push(basename(path));
       }
     }
+    if (!videos.length) rejected.push(...subtitles.map((path) => basename(path)));
     return { selected, rejected };
   } finally { picking = false; }
 }
@@ -106,12 +179,21 @@ function getFile(id) {
   return film;
 }
 
-export function encodeSegment(film, number) {
+function selectAudio(film, id) {
+  if (!film.audioTracks.length) return undefined;
+  if (id === undefined) return (film.audioTracks.find((track) => track.default) ?? film.audioTracks[0]).id;
+  if (!film.audioTracks.some((track) => track.id === id)) throw new Error("Cette piste audio est indisponible.");
+  return id;
+}
+
+export function encodeSegment(film, number, audioId) {
   const start = number * segmentSeconds;
   const length = Math.min(segmentSeconds, film.duration - start);
-  const filters = "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24";
+  const filters = "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24:start_time=0";
+  const audio = selectAudio(film, audioId);
   return run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(start), "-i", film.path,
-    "-t", String(length), "-map", "0:V:0", "-map", "0:a:0?", "-vf", filters, "-threads", "3",
+    "-t", String(length), "-map", "0:V:0", ...(audio === undefined ? [] : ["-map", "0:a:" + audio,
+      "-af", "aresample=48000:async=1:first_pts=0,apad"]), "-vf", filters, "-threads", "3",
     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-profile:v", "baseline", "-level:v", "3.1",
     "-g", "96", "-b:v", "1300k", "-maxrate", "1600k", "-bufsize", "2400k",
     "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
@@ -119,15 +201,16 @@ export function encodeSegment(film, number) {
     { max: 3 * 1024 ** 2, milliseconds: 45_000 });
 }
 
-async function segment(film, number) {
+async function segment(film, number, audio) {
   if (!Number.isSafeInteger(number) || number < 0 || number * segmentSeconds >= film.duration) throw new Error("Position vidéo invalide.");
-  const id = film.id + "/" + number;
+  const track = selectAudio(film, audio);
+  const id = film.id + "/" + number + "/" + track;
   if (segments.has(id)) return segments.get(id);
   if (inflight.has(id)) return inflight.get(id);
   while (inflight.size >= 3 && !inflight.has(id)) await Promise.race(inflight.values()).catch(() => {});
   if (segments.has(id)) return segments.get(id);
   if (inflight.has(id)) return inflight.get(id);
-  const pending = encodeSegment(film, number).then((content) => {
+  const pending = encodeSegment(film, number, track).then((content) => {
     segments.set(id, content);
     if (segments.size > 18) segments.delete(segments.keys().next().value);
     return content;
@@ -155,6 +238,7 @@ async function syncVlc(film, state) {
       { windowsHide: false, stdio: "ignore" });
     vlcProcess = child;
     vlcFile = film.id;
+    vlcAudio = undefined; vlcSubtitle = undefined;
     changedFile = false;
     child.on("error", (error) => {
       if (vlcProcess === child) { vlcProcess = undefined; vlcFile = undefined; }
@@ -170,19 +254,36 @@ async function syncVlc(film, state) {
     await vlcCommand("pl_empty");
     await vlcCommand("in_play", pathToFileURL(film.path).href);
     vlcFile = film.id;
+    vlcAudio = undefined; vlcSubtitle = undefined;
   }
   const status = await vlcCommand();
   const elapsed = Math.min(1.5, (Date.now() - state.receivedAt) / 1000);
   const target = Math.min(film.duration, state.position + (state.playing ? state.rate * elapsed : 0));
   const changed = changedFile || state.revision !== vlcRevision;
+  if (!state.playing && status.state === "playing") await vlcCommand("pl_forcepause");
   if (Math.abs(Number(status.rate) - state.rate) > 0.02) await vlcCommand("rate", String(state.rate));
+  if (status.length > 0 && state.audio !== undefined && state.audio !== vlcAudio) {
+    const track = film.audioTracks.find(({ id }) => id === state.audio);
+    if (track) {
+      const vlcStreams = Object.entries(status.information?.category || {}).flatMap(([name, info]) => {
+        const index = /^Stream (\d+)$/.exec(name);
+        return index && String(info.Type).toLowerCase() === "audio" ? [Number(index[1])] : [];
+      }).sort((a, b) => a - b);
+      await vlcCommand("audio_track", String(vlcStreams[track.id] ?? track.stream));
+      vlcAudio = state.audio;
+    }
+  }
+  if (status.length > 0 && state.subtitle !== undefined && state.subtitle !== vlcSubtitle) {
+    if (state.subtitle === -1) await vlcCommand("subtitle_track", "-1");
+    else if (film.captions[state.subtitle]) await vlcCommand("addsubtitle", pathToFileURL(film.captions[state.subtitle].path).href);
+    vlcSubtitle = state.subtitle;
+  }
   const time = Number(status.position) * Number(status.length);
-  if (status.length > 0 && Math.abs(time - target) > (changed ? 0.22 : 1.5) && (changed || Date.now() - vlcSeekAt > 1800)) {
+  if (status.length > 0 && Math.abs(time - target) > (changed ? 0.18 : 0.6) && (changed || Date.now() - vlcSeekAt > 1400)) {
     await vlcCommand("seek", (100 * target / film.duration).toFixed(5) + "%");
     vlcSeekAt = Date.now();
   }
   if (state.playing && status.state !== "playing") await vlcCommand("pl_forceresume");
-  if (!state.playing && status.state === "playing") await vlcCommand("pl_forcepause");
   vlcRevision = state.revision;
   return { state: status.state };
 }
@@ -222,13 +323,21 @@ const server = createServer(async (request, response) => {
     if (request.method === "GET" && url.pathname === "/status") {
       await Promise.all([run(ffmpeg, ["-version"]), run(ffprobe, ["-version"])]);
       if (!vlc) throw new Error("VLC est introuvable sur ce PC.");
-      return send(200, { ready: true });
+      return send(200, { ready: true, tracks: true });
     }
     if (request.method === "POST" && url.pathname === "/pick") return send(200, await pickFiles());
     if (request.method === "GET" && url.pathname === "/segment") {
-      const content = await segment(getFile(url.searchParams.get("id")), Number(url.searchParams.get("n")));
+      const audio = url.searchParams.get("audio");
+      const content = await segment(getFile(url.searchParams.get("id")), Number(url.searchParams.get("n")), audio === null ? undefined : Number(audio));
       response.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": content.length, "Cache-Control": "no-store" });
       response.end(content);
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/subtitle") {
+      const track = getFile(url.searchParams.get("id")).captions[Number(url.searchParams.get("n"))];
+      if (!track) throw new Error("Ce sous-titre est indisponible.");
+      response.writeHead(200, { "Content-Type": "text/vtt; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(track.vtt);
       return;
     }
     if (request.method === "POST" && url.pathname === "/stop") {
@@ -248,7 +357,10 @@ const server = createServer(async (request, response) => {
       const film = getFile(input.id);
       if (!Number.isFinite(input.position) || input.position < 0 || input.position > film.duration + 1 ||
           !Number.isFinite(input.rate) || input.rate < 0.25 || input.rate > 2 || typeof input.playing !== "boolean" ||
-          !Number.isFinite(input.revision)) throw new Error("État de lecture invalide.");
+          !Number.isFinite(input.revision) ||
+          (input.audio !== undefined && !film.audioTracks.some(({ id }) => id === input.audio)) ||
+          (input.subtitle !== undefined && (!Number.isSafeInteger(input.subtitle) ||
+            (input.subtitle !== -1 && !film.captions[input.subtitle])))) throw new Error("État de lecture invalide.");
       const state = { ...input, receivedAt: Date.now() };
       const next = synchronizing.catch(() => {}).then(() => syncVlc(film, state));
       synchronizing = next;

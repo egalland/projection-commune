@@ -83,6 +83,8 @@ export default function Page() {
   const [vlcCode, setVlcCode] = useState("");
   const [vlcKey, setVlcKey] = useState<string | null>(null);
   const [vlcRetry, setVlcRetry] = useState(0);
+  const [directAudioChoice, setDirectAudioChoice] = useState<{ clip: string; track: number } | null>(null);
+  const [directSubtitleChoice, setDirectSubtitleChoice] = useState<{ clip: string; track: number } | null>(null);
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
@@ -109,6 +111,11 @@ export default function Page() {
 
   const state = room?.state;
   const current = state?.current;
+  const audioTracks = current?.direct?.audioTracks ?? [];
+  const subtitleTracks = current?.direct?.subtitles ?? [];
+  const audioTrack = directAudioChoice && directAudioChoice.clip === current?.key
+    ? directAudioChoice.track : (audioTracks.find((track) => track.default) ?? audioTracks[0])?.id;
+  const subtitleTrack = directSubtitleChoice && directSubtitleChoice.clip === current?.key ? directSubtitleChoice.track : undefined;
   const duration = reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const history = state?.history ?? [];
@@ -508,7 +515,9 @@ export default function Page() {
     setBusy(true);
     setDialogError("");
     try {
-      await companionRequest("/status", key, { signal: AbortSignal.timeout(10_000) });
+      const response = await companionRequest("/status", key, { signal: AbortSignal.timeout(10_000) });
+      const helper = await response.json() as { tracks?: boolean };
+      if (!helper.tracks) throw new Error("Télécharge et relance le nouvel assistant VLC pour partager les pistes audio et les sous-titres.");
       sessionStorage.setItem(vlcKeyStorage, key);
       setVlcKey(key);
       const picked = await companionPost("/pick", key, {}, AbortSignal.timeout(310_000));
@@ -582,6 +591,7 @@ export default function Page() {
                     ? <FilePlayer key={`${current.key}/${vlcRetry}`} ref={player} code={room!.code} id={current.id} title={current.title}
                       playback={state!.playback} offset={offset.current} getToken={getToken} volume={fileVolume}
                       directClip={current.direct ? current : undefined} localKey={current.direct ? vlcKey : null}
+                      audioTrack={audioTrack} subtitleTrack={subtitleTrack}
                       onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
                     : <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
@@ -627,6 +637,24 @@ export default function Page() {
                   <Volume2 size={16} aria-hidden="true"/>
                   <input aria-label="Volume de mon lecteur" type="range" min="0" max="1" step=".05" value={fileVolume}
                     onChange={(event) => setFileVolume(Number(event.currentTarget.value))}/>
+                </label>}
+                {audioTracks.length > 0 && <label className="media-track-choice">
+                  <span>Audio</span>
+                  <select aria-label="Piste audio de mon lecteur" value={audioTrack ?? ""}
+                    onChange={(event) => {
+                      setPlayerError("");
+                      setDirectAudioChoice({ clip: current.key, track: Number(event.currentTarget.value) });
+                    }}>
+                    {audioTracks.map((track) => <option key={track.id} value={track.id}>{track.label}</option>)}
+                  </select>
+                </label>}
+                {subtitleTracks.length > 0 && <label className="media-track-choice">
+                  <span>Sous-titres</span>
+                  <select aria-label="Sous-titres de mon lecteur" value={subtitleTrack ?? -1}
+                    onChange={(event) => setDirectSubtitleChoice({ clip: current.key, track: Number(event.currentTarget.value) })}>
+                    <option value={-1}>Désactivés</option>
+                    {subtitleTracks.map((label, index) => <option key={index} value={index}>{label}</option>)}
+                  </select>
                 </label>}
                 <RoomEffectButton video/>
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
@@ -761,7 +789,7 @@ export default function Page() {
           </> : dialog === "vlc" ? <>
             <p>Choisis un ou plusieurs films sur ton PC. Projection commune transmet les passages demandés entre navigateurs, sans enregistrer le film sur le site.</p>
             <a className="button secondary" href="/assistant-vlc-windows.zip" download>Télécharger l’assistant VLC pour Windows</a>
-            <p>Décompresse l’archive, lance l’assistant et colle le code affiché. Autorise l’accès local si ton navigateur le demande.</p>
+            <p>Décompresse l’archive, lance l’assistant et colle son code. Les SRT du même nom sont détectés. Tu peux aussi sélectionner un SRT avec son film.</p>
             <form onSubmit={shareFromVlc}>
               <label>Code de l’assistant<input type="password" autoComplete="off" placeholder="24 caractères" value={vlcCode}
                 onChange={(event) => setVlcCode(event.target.value)} required pattern="[A-Fa-f0-9]{24}" maxLength={24}/></label>

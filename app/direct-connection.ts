@@ -52,7 +52,7 @@ function waitForIce(peer: RTCPeerConnection): Promise<void> {
   });
 }
 
-function packetMetadata(raw: string): { number?: number; size?: number; error?: string } {
+function packetMetadata(raw: string): { number?: number; size?: number; error?: string; subtitle?: boolean; audio?: number } {
   try {
     const data: unknown = JSON.parse(raw);
     return data && typeof data === "object" ? data : {};
@@ -61,6 +61,7 @@ function packetMetadata(raw: string): { number?: number; size?: number; error?: 
 
 type Download = {
   number: number;
+  subtitle: boolean;
   resolve(value: ArrayBuffer): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
@@ -75,6 +76,7 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
   let guest: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
   let download: Download | undefined;
+  let transfers: Promise<unknown> = Promise.resolve();
   let cursor = 0;
   let host = false;
   let failed = false;
@@ -100,9 +102,11 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
       signal: abort.signal });
   }
 
-  async function fetchLocal(number: number) {
+  async function fetchLocal(number: number, subtitle: boolean, audio?: number) {
     if (!localKey) throw new Error("Reconnecte l’assistant VLC de la personne qui partage.");
-    const result = await companionRequest(`/segment?id=${clip.id}&n=${number}`, localKey, { signal: abort.signal });
+    const query = new URLSearchParams({ id: clip.id, n: String(number) });
+    if (!subtitle && audio !== undefined) query.set("audio", String(audio));
+    const result = await companionRequest(`/${subtitle ? "subtitle" : "segment"}?${query}`, localKey, { signal: abort.signal });
     const data = await result.arrayBuffer();
     if (!data.byteLength || data.byteLength > maxDirectSegment) throw new Error("Le segment vidéo est invalide.");
     return data;
@@ -112,20 +116,23 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
     let sending = false;
     peerChannel.onmessage = async (event) => {
       if (sending || typeof event.data !== "string" || abort.signal.aborted) return;
-      const { number } = packetMetadata(event.data);
+      const { number, subtitle: requestedSubtitle, audio } = packetMetadata(event.data);
       if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) return;
+      const subtitle = requestedSubtitle === true;
+      if (audio !== undefined && (!Number.isSafeInteger(audio) || audio < 0)) return;
       sending = true;
       try {
-        const data = await fetchLocal(number);
+        const data = await fetchLocal(number, subtitle, audio);
         if (peerChannel.readyState !== "open") return;
-        peerChannel.send(JSON.stringify({ number, size: data.byteLength }));
+        peerChannel.send(JSON.stringify({ number, subtitle, size: data.byteLength }));
         for (let offset = 0; offset < data.byteLength; offset += packetSize) {
           while (peerChannel.readyState === "open" && peerChannel.bufferedAmount > bufferLimit) await wait(18);
           if (peerChannel.readyState !== "open" || abort.signal.aborted) return;
           peerChannel.send(data.slice(offset, offset + packetSize));
         }
       } catch {
-        if (peerChannel.readyState === "open") peerChannel.send(JSON.stringify({ number, error: "Le PC qui partage n’a pas pu lire ce passage." }));
+        if (peerChannel.readyState === "open") peerChannel.send(JSON.stringify({ number, subtitle,
+          error: subtitle ? "Le sous-titre n’est pas disponible sur le PC qui partage." : "Le PC qui partage n’a pas pu lire ce passage." }));
       } finally { sending = false; }
     };
   }
@@ -134,8 +141,8 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
     const pending = download;
     if (!pending) return;
     if (typeof event.data === "string") {
-      const { number, size, error } = packetMetadata(event.data);
-      if (number !== pending.number) return;
+      const { number, size, error, subtitle } = packetMetadata(event.data);
+      if (number !== pending.number || (subtitle === true) !== pending.subtitle) return;
       if (error || typeof size !== "number" || !Number.isInteger(size) || size <= 0 || size > maxDirectSegment) {
         cancelDownload(new Error(error || "Segment distant invalide."));
       } else {
@@ -218,20 +225,27 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
   })();
   void ready.catch(fail);
 
-  return {
-    ready,
-    async segment(number: number): Promise<ArrayBuffer> {
+  function requestPiece(number: number, subtitle: boolean, audio?: number) {
+    const piece = transfers.then(async (): Promise<ArrayBuffer> => {
       await ready;
-      if (host) return fetchLocal(number);
+      if (abort.signal.aborted) throw new Error("Partage arrêté.");
+      if (host) return fetchLocal(number, subtitle, audio);
       if (channel?.readyState !== "open") throw new Error("La connexion au PC qui partage est coupée.");
-      if (download) throw new Error("Un passage est déjà en cours de réception.");
       return new Promise((resolve, reject) => {
-        download = { number, resolve, reject, written: 0,
+        download = { number, subtitle, resolve, reject, written: 0,
           timer: setTimeout(() => cancelDownload(new Error("Le PC distant met trop de temps à envoyer ce passage.")), 50_000) };
-        try { channel!.send(JSON.stringify({ number })); }
+        try { channel!.send(JSON.stringify({ number, subtitle, audio })); }
         catch { cancelDownload(new Error("Impossible de demander la vidéo au PC distant.")); }
       });
-    },
+    });
+    transfers = piece.catch(() => {});
+    return piece;
+  }
+
+  return {
+    ready,
+    segment: (number: number, audio?: number) => requestPiece(number, false, audio),
+    subtitle: (number: number) => requestPiece(number, true),
     close() {
       abort.abort();
       cancelDownload(new Error("Partage arrêté."));

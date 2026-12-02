@@ -9,6 +9,13 @@ Sur le PC Windows qui partage :
 4. Inviter l’autre personne dans le salon. Une fois la vidéo prête,
    Lecture, Pause, la barre et Vitesse du salon pilotent les deux lectures.
 
+Sous-titres et audio
+Les SRT du même nom ou portant un suffixe de langue (Film.fr.srt) sont
+détectés à côté de la vidéo. Si le nom diffère, sélectionne le film et le
+SRT ensemble. Dans le salon, chacun choisit sa piste audio et ses
+sous-titres sous le lecteur. Les sous-titres du navigateur sont désactivés
+à l’ouverture d’un film.
+
 Le PC qui partage doit disposer de VLC, de FFmpeg avec libx264,
 de FFprobe et de Node.js 22.18 ou plus récent. FFmpeg et FFprobe doivent
 se trouver dans le PATH. Sur un PC doté du runtime Node de Codex, le
