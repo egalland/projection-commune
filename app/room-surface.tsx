@@ -6,7 +6,7 @@ import {
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { cursorImageId, cursorImagePath, cursorPngBytes } from "@/lib/cursor-png";
+import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, pngDimensions } from "@/lib/cursor-png";
 import { makeCursorPng } from "./cursor-png";
 import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
@@ -68,7 +68,7 @@ export function RoomSignalSettings() {
           catch (error) { setPngError(error instanceof Error ? error.message : "Impossible de lire ce PNG."); }
           finally { setReadingPng(false); }
         }}/></label>
-      <small id="cursor-png-limit">Ton PNG est redimensionné automatiquement à 36 px de côté au maximum.</small>
+      <small id="cursor-png-limit">Ton PNG est redimensionné automatiquement à {cursorEdge} px de côté au maximum.</small>
       {prefs.png && <button className="button secondary" type="button" onClick={() => { setPngError(""); setCursorPng(""); }}>Retirer le PNG</button>}
       {pngError && <p role="alert">{pngError}</p>}
     </div>
@@ -165,7 +165,7 @@ function Marker({ root, point, children, className, trailColor }: {
     }
     element.hidden = false;
     element.dataset.labelSide = current.screenX > document.documentElement.clientWidth - 180 ? "left" : "right";
-    element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 44 ? "up" : "down";
+    element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 50 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
     const previous = last.current;
     const follow = Boolean(animate && previous && (previous.zone === point.zone
@@ -299,8 +299,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   }
 
   useEffect(() => {
+    let active = true;
     try {
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
+      const bytes = cursorPngBytes(saved.png);
+      const size = bytes && pngDimensions(bytes);
       const { skin, animation } = readAppearance(saved.appearance) ?? defaultAppearance;
       appearanceRef.current = { skin, animation };
       receivesEffects.current = saved.effects !== false;
@@ -309,11 +312,18 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         cursors: typeof saved.cursors === "boolean" ? saved.cursors : localStorage.getItem("projection-cursors") !== "off",
         effects: receivesEffects.current,
         appearance: appearanceRef.current,
-        png: cursorPngBytes(saved.png) ? saved.png : "",
+        png: bytes ? saved.png : "",
       };
       setPrefs(prefsRef.current);
+      if (bytes && size && Math.max(size.width, size.height) < cursorEdge) {
+        const previous = prefsRef.current.png;
+        void makeCursorPng(new Blob([bytes], { type: "image/png" })).then((png) => {
+          if (active && prefsRef.current.png === previous) setCursorPng(png);
+        }).catch(() => {});
+      }
     } catch { setPrefs(defaultPrefs); }
     setPrefsLoaded(true);
+    return () => { active = false; };
   }, []);
 
   function setPreference(name: "share" | "cursors" | "effects", value: boolean) {

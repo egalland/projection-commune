@@ -530,17 +530,21 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   box-shadow: 0 0 5px color-mix(in srgb, var(--cursor-color) 60%, transparent), 0 1px 2px #15111de6;
 }
 .room-cursor { z-index: 1; color: #172836; }
-.cursor-icon { display: block; position: absolute; width: 32px; height: 32px; transform: translate(-7px, -4px); }
+.cursor-icon {
+  display: block; position: absolute; width: 32px; height: 32px;
+  transform: scale(1.25) translate(-7px, -4px); transform-origin: top left;
+}
 .cursor-icon svg { position: absolute; inset: 0; stroke-linejoin: round; }
-.cursor-icon[data-cursor-image] { transform: none; width: 36px; height: 36px; }
+.cursor-icon[data-cursor-image] { transform: none; width: 45px; height: 45px; }
 .cursor-icon img {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; object-position: top left;
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: top left;
   filter: drop-shadow(0 1px 2px #000b); pointer-events: none;
 }
 .cursor-preview .cursor-icon img { object-position: center; }
+.cursor-preview .cursor-icon[data-cursor-image] { left: 50%; translate: -50% 0; }
 .cursor-outline { stroke: #08111d; stroke-width: 5px; fill: #faffff; }
 .cursor-fill { stroke: #fff; stroke-width: 1.65px; fill: var(--cursor-color, #6cfed9); filter: drop-shadow(0 1px 3px #000b); }
-.room-cursor b { display: block; position: absolute; top: 23px; left: 18px; width: max-content; max-width: min(152px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid #f1fffd; border-radius: 6px; background: #102033; color: #fff; box-shadow: 0 2px 6px #000c; font-size: 13px; font-weight: 750; line-height: 1.2; }
+.room-cursor b { display: block; position: absolute; top: 29px; left: 23px; width: max-content; max-width: min(152px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid #f1fffd; border-radius: 6px; background: #102033; color: #fff; box-shadow: 0 2px 6px #000c; font-size: 13px; font-weight: 750; line-height: 1.2; }
 .room-cursor[data-label-side="left"] b { right: 6px; left: auto; }
 .room-cursor[data-label-height="up"] b { top: auto; bottom: 5px; }
 .player-details { flex-wrap: wrap; }

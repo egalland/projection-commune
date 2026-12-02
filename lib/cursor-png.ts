@@ -1,5 +1,5 @@
-export const cursorEdge = 36;
-export const maxSharedCursorBytes = 8192;
+export const cursorEdge = 45;
+export const maxSharedCursorBytes = 12 * 1024;
 export const cursorImageId = /^[a-f0-9]{32}$/;
 const signature = [137, 80, 78, 71, 13, 10, 26, 10];
 
