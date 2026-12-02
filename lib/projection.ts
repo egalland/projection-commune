@@ -1,7 +1,15 @@
 import type { DirectAudio } from "./direct-media";
 
+export const clipSources = {
+  extension: "Extension",
+  salon: "Ajout dans le salon",
+  "youtube-playlist": "Playlist YouTube",
+} as const;
+export type ClipSource = keyof typeof clipSources;
+
 export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
+  source?: ClipSource;
   file?: { expiresAt: number };
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
     subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };

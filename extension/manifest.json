@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Projection commune",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ajoutez des vidéos YouTube à la playlist partagée de votre salon Projection commune.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],

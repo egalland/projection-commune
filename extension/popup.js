@@ -9,6 +9,9 @@ const empty = document.getElementById("empty");
 const status = document.getElementById("status");
 const openRoom = document.getElementById("open-room");
 const addCurrent = document.getElementById("add-current");
+const sourceLabels = new Map([
+  ["extension", "Extension"], ["salon", "Ajout dans le salon"], ["youtube-playlist", "Playlist YouTube"],
+]);
 let connected = false;
 let displayed = "";
 let revision = 0;
@@ -63,6 +66,14 @@ function render(room, linked = false) {
     const title = document.createElement("div");
     title.className = "clip-title";
     title.textContent = clip.title || clip.id;
+    const source = sourceLabels.get(clip.source);
+    if (source) {
+      const badge = document.createElement("span");
+      badge.className = "clip-source";
+      badge.dataset.source = clip.source;
+      badge.textContent = source;
+      title.append(document.createElement("br"), badge);
+    }
     if (clip.key === room.currentKey) {
       const current = document.createElement("small");
       current.textContent = "Vidéo en cours";

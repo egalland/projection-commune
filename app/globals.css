@@ -245,6 +245,10 @@ input::placeholder { color: #9690a5; }
 .clip-copy { min-width: 0; }
 .clip-copy b { font-size: 13px; font-weight: 700; display: block; line-height: 1.24; overflow-wrap: anywhere; }
 .clip-copy small { color: var(--muted); font-size: 12px; display: block; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+.clip-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px; }
+.clip-source { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #35394e; color: #e2e4fa; }
+.clip-source[data-clip-source="extension"] { background: #35432d; color: #e6ffc4; }
+.clip-source[data-clip-source="youtube-playlist"] { background: #472d45; color: #ffd1ed; }
 .clip-actions { display: grid; grid-template-columns: auto auto; }
 .clip-actions .icon-btn { width: 34px; height: 30px; font-size: 12px; }
 .message-list { display: grid; gap: 11px; margin-block: 13px; min-height: 159px; max-height: 365px; overflow: auto; align-content: end; }

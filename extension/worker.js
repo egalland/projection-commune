@@ -64,7 +64,9 @@ function playlistView(snapshot, connection) {
     code: snapshot.code, version: snapshot.version, title: snapshot.state.title, name: connection.name,
     url: `${site}/?salon=${snapshot.code}`,
     canEdit: snapshot.canControl, currentKey: current?.key,
-    entries: playlist.map(({ key, title, id }) => ({ key, title, id })),
+    entries: playlist.map(({ key, title, id, source, file, direct }) => ({
+      key, title, id, source: source ?? (file || direct ? "salon" : undefined),
+    })),
   };
 }
 

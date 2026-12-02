@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { needsYoutubeTitle, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
+import { clipSources, needsYoutubeTitle, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
@@ -63,7 +63,11 @@ function Thumb({ clip }: { clip: Clip }) {
 
 function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
   const title = clip.title?.trim() || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
-  return <div className="clip-copy"><b title={title}>{title}</b><small>{current ? "En cours de lecture" : clip.by}</small></div>;
+  const source = clip.source ?? (clip.file || clip.direct ? "salon" : undefined);
+  return <div className="clip-copy"><b title={title}>{title}</b><div className="clip-meta">
+    {source && <span className="clip-source" data-clip-source={source}>{clipSources[source]}</span>}
+    <small>{current ? "En cours de lecture" : clip.by}</small>
+  </div></div>;
 }
 
 export default function Page() {

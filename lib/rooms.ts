@@ -166,7 +166,7 @@ async function clipFor(input: unknown, name: string): Promise<Clip> {
 }
 
 function newClip(id: string, name: string): Clip {
-  return { id, key: crypto.randomUUID(), title: youtubeFallbackTitle(id), start: 0, by: name, votes: [] };
+  return { id, key: crypto.randomUUID(), title: youtubeFallbackTitle(id), start: 0, by: name, votes: [], source: "youtube-playlist" };
 }
 
 function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
@@ -208,6 +208,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (!clip) return false;
       if (state.playlist.some((entry) => !entry.file && !entry.direct && entry.id === clip.id)) return false;
       if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+      clip.source = "extension";
       rememberClips([clip]);
       state.queue.push(clip);
       break;
@@ -215,6 +216,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "add":
       if (!clip) break;
       if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
+      clip.source = "salon";
       rememberClips([clip]);
       if ((!state.current || (state.current.file && state.current.file.expiresAt <= now)) && (canControl || clip.file)) {
         loadClip(state, clip, now, false);

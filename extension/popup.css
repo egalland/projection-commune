@@ -68,6 +68,9 @@ a { color: var(--accent); }
 #playlist li[aria-current] { border-radius: 5px; background: #323c2c; box-shadow: inset 2px 0 var(--accent); }
 .clip-title { overflow-wrap: anywhere; }
 .clip-title small { display: block; color: var(--accent); }
+.clip-source { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #35394e; color: #e2e4fa; }
+.clip-source[data-source="extension"] { background: #35432d; color: #e6ffc4; }
+.clip-source[data-source="youtube-playlist"] { background: #472d45; color: #ffd1ed; }
 .row-actions { display: flex; gap: 3px; }
 .row-actions button { min-width: 29px; padding: 4px 5px; }
 #status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }

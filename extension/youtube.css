@@ -14,6 +14,27 @@
 .projection-extension-add:hover { background: #ebffb1; }
 .projection-extension-add:disabled { opacity: .7; cursor: progress; }
 .projection-extension-add:focus-visible { outline: 2px solid #9fa4ff; outline-offset: 3px; }
+.projection-extension-thumbnail-host { position: relative; }
+.projection-extension-thumbnail {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #dafa8680;
+  border-radius: 8px;
+  color: #e9ffad;
+  background: #192312ed;
+  box-shadow: 0 2px 6px #0007;
+  font: 800 21px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.projection-extension-thumbnail[hidden] { display: none; }
+.projection-extension-thumbnail:hover, .projection-extension-thumbnail:focus-visible { color: #17200d; background: #dafa86; }
+.projection-extension-thumbnail:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.projection-extension-thumbnail:disabled { opacity: .7; cursor: progress; }
 .projection-extension-floating {
   position: fixed;
   z-index: 2101;
