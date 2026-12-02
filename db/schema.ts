@@ -15,6 +15,7 @@ export const members = sqliteTable("members", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   token: text().notNull(),
   mediaToken: text("media_token"),
+  directId: text("direct_id"),
   name: text().notNull(),
   seenAt: integer("seen_at").notNull(),
   cursorX: integer("cursor_x"),
@@ -29,6 +30,20 @@ export const members = sqliteTable("members", {
 }, (table) => [
   primaryKey({ columns: [table.code, table.token] }),
   index("members_presence").on(table.code, table.seenAt),
+]);
+
+export const directSignals = sqliteTable("direct_signals", {
+  id: integer().primaryKey({ autoIncrement: true }),
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  sender: text().notNull(),
+  recipient: text().notNull(),
+  clip: text().notNull(),
+  type: text().$type<"offer" | "answer">().notNull(),
+  sdp: text().notNull(),
+  at: integer().notNull(),
+}, (table) => [
+  index("direct_signals_recipient").on(table.code, table.recipient, table.clip, table.id),
+  index("direct_signals_age").on(table.at),
 ]);
 
 export const films = sqliteTable("films", {

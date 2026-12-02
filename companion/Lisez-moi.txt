@@ -1,0 +1,28 @@
+PROJECTION COMMUNE — VLC DIRECT
+
+Sur le PC Windows qui partage :
+1. Décompresser l’archive, puis lancer « Lancer VLC direct.cmd ».
+2. Créer ou rejoindre ton salon dans Chrome, Edge ou Brave.
+3. Cliquer sur « VLC direct » sous le lecteur, saisir le code de l’assistant,
+   puis choisir les vidéos dans la fenêtre Windows. Autoriser l’accès local
+   si le navigateur le demande.
+4. Inviter l’autre personne dans le salon. Une fois la vidéo prête,
+   Lecture, Pause, la barre et Vitesse du salon pilotent les deux lectures.
+
+Le PC qui partage doit disposer de VLC, de FFmpeg avec libx264,
+de FFprobe et de Node.js 22.18 ou plus récent. FFmpeg et FFprobe doivent
+se trouver dans le PATH. Sur un PC doté du runtime Node de Codex, le
+lanceur peut également utiliser ce runtime.
+
+L’autre personne utilise le navigateur. Les films d’origine restent sur
+le PC qui partage. VLC ouvre le fichier d’origine et le navigateur reçoit
+les passages encodés en 720p. Le navigateur de l’hôte est silencieux pour
+éviter d’entendre deux fois la vidéo. Garde VLC, l’assistant et l’onglet
+du salon ouverts pendant la séance.
+
+Le navigateur distant doit pouvoir établir une connexion WebRTC directe.
+Certains réseaux bloquent cette connexion. Le mode « Fichier » du site
+reste disponible pour les formats compatibles et les fichiers jusqu’à 2 Gio.
+
+Ne partage pas le code de l’assistant avec ton invité. Ce code relie
+uniquement ton navigateur au programme local sur ton PC.

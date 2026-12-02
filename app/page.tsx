@@ -10,7 +10,9 @@ import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, video
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
 import { FilePlayer } from "./file-player";
-import { uploadFilm } from "./file-upload";
+import { mediaRequest, uploadFilm } from "./file-upload";
+import { companionPost, companionRequest } from "./direct-connection";
+import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import type { ActiveRoom } from "@/lib/room-signals";
@@ -19,7 +21,8 @@ const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
 const codePattern = /^[a-f0-9]{12}$/;
 type SettingsSection = "room" | "history" | "reactions";
-type DialogName = "create" | "join" | "invite" | "playlist" | "rooms" | "settings";
+type DialogName = "create" | "join" | "invite" | "playlist" | "rooms" | "settings" | "vlc";
+const vlcKeyStorage = "projection-vlc-key";
 
 function getToken() {
   const existing = sessionStorage.getItem("projection-session");
@@ -52,7 +55,7 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
 }
 
 function Thumb({ clip }: { clip: Clip }) {
-  if (clip.file) return <div className="thumb" aria-hidden="true"><Film size={18}/></div>;
+  if (clip.file || clip.direct) return <div className="thumb" aria-hidden="true"><Film size={18}/></div>;
   return <div className="thumb"><Play size={18}/><img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }}/></div>;
 }
 
@@ -77,11 +80,13 @@ export default function Page() {
   const [adding, setAdding] = useState(false);
   const [filmProgress, setFilmProgress] = useState<{ name: string; percent: number } | null>(null);
   const [fileVolume, setFileVolume] = useState(1);
+  const [vlcCode, setVlcCode] = useState("");
+  const [vlcKey, setVlcKey] = useState<string | null>(null);
+  const [vlcRetry, setVlcRetry] = useState(0);
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
   const [reading, setReading] = useState<PlayerReading | null>(null);
-  const duration = reading?.duration ?? 0;
   const [clock, setClock] = useState(0);
   const pendingSeek = useRef<{ code: string; key: string; position: number; at: number; playing: boolean } | null>(null);
   const [playlist, setPlaylist] = useState("");
@@ -104,6 +109,7 @@ export default function Page() {
 
   const state = room?.state;
   const current = state?.current;
+  const duration = reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const history = state?.history ?? [];
   const messages = state?.messages ?? [];
@@ -151,6 +157,7 @@ export default function Page() {
 
   useEffect(() => {
     setName(localStorage.getItem(savedNameKey) || "");
+    setVlcKey(sessionStorage.getItem(vlcKeyStorage));
     const params = new URLSearchParams(location.search);
     const code = params.get("salon") || "";
     if (!codePattern.test(code)) return;
@@ -278,6 +285,7 @@ export default function Page() {
     setDialogError("");
     if (next === "rooms") setDirectory(null);
     if (next === "settings") setSettingsSection("room");
+    if (next === "vlc") setVlcCode(vlcKey ?? "");
     if (next === "playlist") {
       setPlaylistURL(playlistLink(url) ? url : "");
       setPlaylist("");
@@ -492,6 +500,38 @@ export default function Page() {
     }
   }
 
+  async function shareFromVlc(event: FormEvent) {
+    event.preventDefault();
+    const code = activeCode.current;
+    const key = vlcCode.trim().toLowerCase();
+    if (!code || busy || !/^[a-f0-9]{24}$/.test(key)) return;
+    setBusy(true);
+    setDialogError("");
+    try {
+      await companionRequest("/status", key, { signal: AbortSignal.timeout(10_000) });
+      sessionStorage.setItem(vlcKeyStorage, key);
+      setVlcKey(key);
+      const picked = await companionPost("/pick", key, {}, AbortSignal.timeout(310_000));
+      const { selected, rejected } = await picked.json() as { selected: DirectFile[]; rejected: string[] };
+      if (!selected.length) {
+        if (rejected.length) setDialogError("Aucune des vidéos sélectionnées n’a pu être ouverte.");
+        return;
+      }
+      if (activeCode.current !== code) return;
+      const start = Date.now();
+      const snapshot = await mediaRequest<Snapshot>(directPath(code), getToken(), {
+        body: { action: "publish", files: selected }, signal: AbortSignal.timeout(12_000),
+      });
+      const end = Date.now();
+      accept({ snapshot, roundTrip: end - start, offset: snapshot.now - (start + end) / 2 });
+      setDialog(null);
+      setNotice(rejected.length ? "Certaines vidéos n’ont pas pu être ouvertes. Les autres sont dans le salon."
+        : selected.length === 1 ? "Vidéo en partage direct." : `${selected.length} vidéos en partage direct.`);
+    } catch (error) {
+      setDialogError(error instanceof Error ? error.message : "Impossible de connecter VLC.");
+    } finally { setBusy(false); }
+  }
+
   function adjustClock(by: number) {
     const active = live.current;
     if (active) updatePlayback(Math.min(duration || 43200, Math.max(0, roomClock(active) + by)));
@@ -528,7 +568,8 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag">{current?.file ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
+            <span className="source-tag">{current?.direct ? <><Film size={19}/> VLC direct</> : current?.file
+              ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
 
@@ -537,17 +578,19 @@ export default function Page() {
             <section className="player-card" aria-label="Lecteur du salon">
               <div className="stage-slot"><div className="stage" data-signal-zone="stage">
                 {current ? <>
-                  {current.file
-                    ? <FilePlayer key={current.key} ref={player} code={room!.code} id={current.id} title={current.title}
+                  {current.file || current.direct
+                    ? <FilePlayer key={`${current.key}/${vlcRetry}`} ref={player} code={room!.code} id={current.id} title={current.title}
                       playback={state!.playback} offset={offset.current} getToken={getToken} volume={fileVolume}
-                      onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}/>
+                      directClip={current.direct ? current : undefined} localKey={current.direct ? vlcKey : null}
+                      onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
                     : <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
                   {blocked && playing && !playerError && <button className="button primary enable" onClick={() => player.current?.command({ playing: true })}><Play size={18}/> Activer le lecteur</button>}
-                  {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture indisponible</b><span>{playerError}</span>{!current.file &&
-                    <a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a>}</div>}
+                  {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture indisponible</b><span>{playerError}</span>
+                    {current.direct ? <button type="button" className="button secondary" onClick={() => { setPlayerError(""); setVlcRetry((value) => value + 1); }}>Reconnecter</button>
+                      : !current.file && <a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a>}</div>}
                 </> : <div className="empty-stage">
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="rings" aria-hidden="true"><div/><div/><div/><div/></div>
@@ -580,7 +623,7 @@ export default function Page() {
                     {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
                   </select>
                 </label>
-                {current.file && <label className="file-volume">
+                {(current.file || current.direct) && <label className="file-volume">
                   <Volume2 size={16} aria-hidden="true"/>
                   <input aria-label="Volume de mon lecteur" type="range" min="0" max="1" step=".05" value={fileVolume}
                     onChange={(event) => setFileVolume(Number(event.currentTarget.value))}/>
@@ -601,6 +644,8 @@ export default function Page() {
                 {room && <button type="button" className="button secondary link-action"
                   title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
                   disabled={Boolean(filmProgress)} onClick={() => fileInput.current?.click()}><Upload size={17}/> <span>Fichier</span></button>}
+                {room && <button type="button" className="button secondary link-action vlc-action" title="Partager depuis VLC, sans envoi du fichier"
+                  aria-label="VLC direct" onClick={() => openDialog("vlc")}><Film size={17}/> <span>VLC<span className="vlc-label-long"> direct</span></span></button>}
                 {room ? <button type="button" className="button secondary link-action" title="Importer une playlist" aria-label="Importer une playlist" onClick={() => openDialog("playlist")}><ListMusic size={17}/> <span>Playlist</span></button>
                   : <button type="button" className="button secondary link-action" title="Essayer une vidéo d’exemple" aria-label="Essayer une vidéo d’exemple" onClick={() => { setUrl(example); document.getElementById("video-url")?.focus(); }}><ChevronRight size={17}/> <span>Exemple</span></button>}
               </div>
@@ -678,7 +723,7 @@ export default function Page() {
         {dialog && <div className="dialog-inner">
           <button type="button" className="icon-btn close-dialog" aria-label="Fermer" disabled={busy} onClick={() => { setDialog(null); joinNotice.current = false; }}><X size={20}/></button>
           <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : dialog === "rooms" ? <Users size={24}/> : dialog === "settings" ? <Settings2 size={24}/> : <Clapperboard size={24}/>}</div>
-          <h2 id="dialog-heading">{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : dialog === "rooms" ? "Salons actifs" : dialog === "settings" ? "Réglages" : "Créer un salon"}</h2>
+          <h2 id="dialog-heading">{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : dialog === "rooms" ? "Salons actifs" : dialog === "settings" ? "Réglages" : dialog === "vlc" ? "VLC direct" : "Créer un salon"}</h2>
           {dialog === "invite" ? <>
             <p>Partage ce lien avec les personnes qui ont accès au site.</p>
             <label htmlFor="share-url">Lien d’invitation</label>
@@ -713,6 +758,16 @@ export default function Page() {
             {playlistIds && <p role="status">{playlistIds.length} {playlistIds.length === 1 ? "vidéo trouvée" : "vidéos trouvées"}. {Math.min(playlistIds.length, 50 - queue.length + Number(!current && canControl))} peuvent être ajoutées.</p>}
             {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
             <button type="button" className="button primary" disabled={!playlistIds?.length || busy} onClick={() => void importPlaylist()}>{busy ? "Import…" : "Ajouter à la file"}</button>
+          </> : dialog === "vlc" ? <>
+            <p>Choisis un ou plusieurs films sur ton PC. Projection commune transmet les passages demandés entre navigateurs, sans enregistrer le film sur le site.</p>
+            <a className="button secondary" href="/assistant-vlc-windows.zip" download>Télécharger l’assistant VLC pour Windows</a>
+            <p>Décompresse l’archive, lance l’assistant et colle le code affiché. Autorise l’accès local si ton navigateur le demande.</p>
+            <form onSubmit={shareFromVlc}>
+              <label>Code de l’assistant<input type="password" autoComplete="off" placeholder="24 caractères" value={vlcCode}
+                onChange={(event) => setVlcCode(event.target.value)} required pattern="[A-Fa-f0-9]{24}" maxLength={24}/></label>
+              {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
+              <button type="submit" className="button primary" disabled={busy}>{busy ? "Attente de la sélection…" : "Choisir les vidéos"}</button>
+            </form>
           </> : dialog === "settings" ? <>
             <div className="tabs settings-tabs" aria-label="Sections des réglages">
               <button type="button" aria-pressed={settingsSection === "room"} onClick={() => setSettingsSection("room")}>Salon</button>
@@ -724,7 +779,7 @@ export default function Page() {
                   <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
                   <div>
                     <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
-                    {current?.file && <p>Pour les fichiers partagés, tous les participants pilotent la lecture.</p>}
+                    {(current?.file || current?.direct) && <p>Pour les fichiers partagés, tous les participants pilotent la lecture.</p>}
                     {room?.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
                       : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
                     {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
@@ -743,7 +798,7 @@ export default function Page() {
                   <Thumb clip={clip}/><div className="clip-copy"><b>{clip.title}</b><small>{clip.by}</small></div>
                   <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file"
                     disabled={Boolean(clip.file && clip.file.expiresAt <= Date.now())}
-                    onClick={() => void send(clip.file ? { action: "replay-file", key: clip.key } : { action: "add", url: `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
+                    onClick={() => void send(clip.file || clip.direct ? { action: "replay-file", key: clip.key } : { action: "add", url: `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><Clock3 size={25}/></div><b>La séance commence</b><p>Retrouve ici les vidéos déjà passées.</p></div>}
               </div>}
               {settingsSection === "reactions" && <div className="settings-section reaction-panel" data-signal-zone="reactions">
