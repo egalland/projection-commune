@@ -1,7 +1,8 @@
 export const cursorEdge = 45;
 export const defaultCursorSize = 40;
 export const minCursorSize = 16;
-export const maxCursorSize = 100;
+export const maxNativeCursorSize = 100;
+export const maxCursorSize = 256;
 export const maxCursorImageEdge = 256;
 export const maxSharedCursorBytes = 320 * 1024;
 export const cursorImageId = /^[a-f0-9]{32}$/;
