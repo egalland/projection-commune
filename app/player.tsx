@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef } from "react";
 import { detectNativeSeek, settledNativeMode, settleNativeSeek, type NativeMode, type NativeSeek, type PlayerSample } from "@/lib/native-playback";
 import { availableRates, positionAt, videoLink, type Clip, type Playback } from "@/lib/projection";
 
@@ -21,7 +21,7 @@ type YoutubePlayer = {
   destroy(): void;
 };
 type PlayerEvent = { target: YoutubePlayer; data: number };
-type YoutubeAPI = { Player: new (frame: HTMLIFrameElement, config: { events: Record<string, (event: PlayerEvent) => void> }) => YoutubePlayer };
+type YoutubeAPI = { Player: new (frameId: string, config: { events: Record<string, (event: PlayerEvent) => void> }) => YoutubePlayer };
 type YoutubeWindow = Window & { YT?: YoutubeAPI; onYouTubeIframeAPIReady?: () => void };
 let apiPromise: Promise<YoutubeAPI> | undefined;
 
@@ -53,9 +53,10 @@ function youtubeAPI() {
   return apiPromise;
 }
 
-function frameFor(host: HTMLDivElement, videoId?: string, playlistId?: string) {
+function frameFor(host: HTMLDivElement, frameId: string, videoId?: string, playlistId?: string) {
   const query = new URLSearchParams({ enablejsapi: "1", origin: location.origin, controls: "1", playsinline: "1", rel: "0" });
   const frame = document.createElement("iframe");
+  frame.id = frameId;
   if (playlistId) query.set("list", playlistId);
   frame.src = `https://www.youtube.com/embed/${videoId || "videoseries"}?${query}`;
   frame.title = videoId ? "Lecteur vidéo YouTube" : "Aperçu de la playlist YouTube";
@@ -72,12 +73,13 @@ export function PlaylistPreview({ id, onLoad, onError }: {
   onError(message: string): void;
 }) {
   const slot = useRef<HTMLDivElement>(null);
+  const frameId = useId();
   const latest = useRef({ onLoad, onError });
   latest.current = { onLoad, onError };
   useEffect(() => {
     const host = slot.current;
     if (!host) return;
-    const frame = frameFor(host, undefined, id);
+    const frame = frameFor(host, frameId, undefined, id);
     let player: YoutubePlayer | undefined;
     let active = true;
     let settled = false;
@@ -102,7 +104,7 @@ export function PlaylistPreview({ id, onLoad, onError }: {
     }, 13500);
     youtubeAPI().then((api) => {
       if (!active) return;
-      player = new api.Player(frame, {
+      player = new api.Player(frame.id, {
         events: {
           onReady(event) {
             if (active && !event.target.getPlaylist()?.length) event.target.cuePlaylist({ listType: "playlist", list: id });
@@ -120,7 +122,7 @@ export function PlaylistPreview({ id, onLoad, onError }: {
       player?.destroy();
       frame.remove();
     };
-  }, [id]);
+  }, [id, frameId]);
 
   return <div ref={slot} className="playlist-preview" />;
 }
@@ -148,6 +150,7 @@ type Guard = { until: number; changed: number };
 
 export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref) {
   const slot = useRef<HTMLDivElement>(null);
+  const frameId = useId();
   const player = useRef<YoutubePlayer>(null);
   const latest = useRef(props);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -356,7 +359,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   useEffect(() => {
     const host = slot.current;
     if (!host) return;
-    const node = frameFor(host, firstClip.current.id);
+    const node = frameFor(host, frameId, firstClip.current.id);
     frame.current = node;
     mediaKey.current = firstClip.current.key;
     let active = true;
@@ -365,11 +368,14 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
     }, 14000);
     youtubeAPI().then((api) => {
       if (!active) return;
-      player.current = new api.Player(node, {
+      player.current = new api.Player(node.id, {
         events: {
           onReady(event) {
             if (!active) return;
+            window.clearTimeout(startup);
+            player.current = event.target;
             ready.current = true;
+            latest.current.onError("");
             if (latest.current.clip.key !== mediaKey.current) loadClip(event.target);
             else sync(undefined, true);
           },
@@ -448,7 +454,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
       blocked.current = false;
       broken.current = false;
     };
-  }, []);
+  }, [frameId]);
 
   useEffect(() => {
     if (player.current && ready.current) loadClip(player.current);

@@ -34,6 +34,16 @@ export type Snapshot = {
 };
 
 export const videoId = /^[A-Za-z0-9_-]{11}$/;
+export const youtubeTitleBatch = 8;
+
+export function youtubeFallbackTitle(id: string) {
+  return `Vidéo YouTube · ${id}`;
+}
+
+export function needsYoutubeTitle(clip: Clip) {
+  return !clip.file && !clip.direct && videoId.test(clip.id) &&
+    (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
+}
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 function youtubeURL(input: string) {

@@ -28,8 +28,8 @@ const preferenceContext = createContext<{
   setAppearance(value: CursorAppearance): void;
   openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
   dropAtVideoCenter(): void;
-  nativeVideo: boolean;
-  toggleNativeVideo(): void;
+  trackYoutube: boolean;
+  toggleTrackYoutube(): void;
   armed: Armed | null;
 } | null>(null);
 
@@ -74,12 +74,12 @@ export function RoomVideoEffectTarget() {
   </button>;
 }
 
-export function RoomNativeVideoControls() {
+export function RoomYoutubeCursor() {
   const value = useContext(preferenceContext);
   if (!value?.prefs.share) return null;
   return <button type="button" className="button secondary room-effect-button" data-deposit-control
-    title="Utiliser les commandes intégrées de YouTube ou reprendre le partage du curseur sur l’image"
-    aria-pressed={value.nativeVideo} onClick={value.toggleNativeVideo}><Navigation size={16}/> Commandes YouTube</button>;
+    title="Basculer entre le suivi du curseur sur l’image et les commandes YouTube"
+    aria-pressed={value.trackYoutube} onClick={value.toggleTrackYoutube}><Navigation size={16}/> Curseur sur YouTube</button>;
 }
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
@@ -246,7 +246,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const loaded = useRef<Armed | null>(null);
   const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
-  const [nativeVideo, setNativeVideo] = useState(false);
+  const [trackYoutube, setTrackYoutube] = useState(false);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
@@ -300,7 +300,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     setPrefs(next);
     localStorage.setItem(preferenceKey, JSON.stringify(next));
     if (name === "share" && !value) {
-      setNativeVideo(false);
+      setTrackYoutube(false);
       desiredShare.current = false;
       sharing.current = false;
       dirty.current = false;
@@ -462,7 +462,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     let timer = 0;
     let request: AbortController | null = null;
     let lastReceived = Date.now();
-    const query = new URLSearchParams({ c: prefs.cursors ? "1" : "0", e: prefs.effects ? "1" : "0", visuals: "2" });
+    const query = new URLSearchParams({ c: prefs.cursors ? "1" : "0", e: prefs.effects ? "1" : "0", visuals: "3" });
     async function tick() {
       if (!active || document.hidden || request) return;
       const now = performance.now();
@@ -669,17 +669,18 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     </div>}
   </div>;
   return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed,
-    nativeVideo, toggleNativeVideo: () => setNativeVideo((value) => !value) }}>
+    trackYoutube, toggleTrackYoutube: () => setTrackYoutube((value) => !value) }}>
     <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
       onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
-      data-share-video-pointer={prefs.share && !nativeVideo || undefined}
+      data-share-video-pointer={prefs.share && trackYoutube || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
         {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
-          trailColor={prefs.effects && cursor.animation === "trail" ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
+          trailColor={prefs.effects && (cursor.animation === "trail" || cursor.animation === "comet")
+            ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
           <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}/><b>{cursor.name}</b>
         </Marker>)}
         {prefs.effects && effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">

@@ -41,6 +41,11 @@ export const cursorAnimations = {
   orbit: "Orbite",
   ripple: "Ondes",
   echo: "Échos",
+  radar: "Radar",
+  firefly: "Lucioles",
+  prism: "Halo prismatique",
+  comet: "Sillage de comète",
+  pixels: "Pixels",
 } as const;
 export type CursorSkin = keyof typeof cursorSkins;
 export type CursorAnimation = keyof typeof cursorAnimations;
@@ -51,12 +56,13 @@ export type RoomCursor = SignalPoint & { id: string; name: string; skin?: Cursor
 export type RoomSignals = { now: number; cursors: RoomCursor[]; effects: RoomEffect[] };
 export type ActiveRoom = { code: string; title: string; viewers: number; activeAt: number };
 
-export function legacyRoomSignals(signals: RoomSignals): RoomSignals {
-  const effects: Partial<Record<EffectKind, EffectKind>> = {
+export function legacyRoomSignals(signals: RoomSignals, version: string | null): RoomSignals {
+  const effects: Partial<Record<EffectKind, EffectKind>> = version === "2" ? {} : {
     meteors: "fire", aurora: "rings", prism: "confetti", butterflies: "petals", vortex: "rings", supernova: "fireworks",
   };
   const animations: Partial<Record<CursorAnimation, CursorAnimation>> = {
-    orbit: "spark", ripple: "aura", echo: "trail",
+    ...(version === "2" ? {} : { orbit: "spark", ripple: "aura", echo: "trail" } as const),
+    radar: "aura", firefly: "spark", prism: "aura", comet: "trail", pixels: "spark",
   };
   return {
     ...signals,

@@ -6,7 +6,8 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
+import { needsYoutubeTitle, playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink,
+  youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
 import { FilePlayer } from "./file-player";
@@ -14,7 +15,7 @@ import { mediaRequest, uploadFilm } from "./file-upload";
 import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
-import { RoomEffectButton, RoomNativeVideoControls, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
+import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubeCursor } from "./room-surface";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -60,6 +61,11 @@ function Thumb({ clip }: { clip: Clip }) {
   return <div className="thumb"><Play size={18}/><img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }}/></div>;
 }
 
+function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
+  const title = clip.title?.trim() || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
+  return <div className="clip-copy"><b title={title}>{title}</b><small>{current ? "En cours de lecture" : clip.by}</small></div>;
+}
+
 export default function Page() {
   const [room, setRoom] = useState<Snapshot | null>(null);
   const live = useRef<Snapshot | null>(null);
@@ -98,6 +104,8 @@ export default function Page() {
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
+  const [youtubeRetry, setYoutubeRetry] = useState(0);
+  const titleLookup = useRef({ code: "", attempts: new Map<string, number>(), inFlight: false });
   const [reading, setReading] = useState<PlayerReading | null>(null);
   const [clock, setClock] = useState(0);
   const pendingSeek = useRef<{ code: string; key: string; position: number; at: number; playing: boolean } | null>(null);
@@ -136,6 +144,23 @@ export default function Page() {
   const canControl = room?.canControl ?? false;
   const playing = state?.playback.playing ?? false;
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
+
+  useEffect(() => {
+    if (!room?.code || !state) return;
+    const code = room.code;
+    if (titleLookup.current.code !== code) titleLookup.current = { code, attempts: new Map(), inFlight: false };
+    const lookup = titleLookup.current;
+    if (lookup.inFlight) return;
+    const now = Date.now();
+    const clips = state.current ? [state.current, ...state.queue] : state.queue;
+    const ids = [...new Set(clips.filter(needsYoutubeTitle).map((clip) => clip.id))]
+      .filter((id) => now - (lookup.attempts.get(id) ?? -Infinity) >= 90000)
+      .slice(0, youtubeTitleBatch);
+    if (!ids.length) return;
+    lookup.inFlight = true;
+    ids.forEach((id) => lookup.attempts.set(id, now));
+    void request(code, { action: "playlist-titles", ids }).then(accept).catch(() => {}).finally(() => { lookup.inFlight = false; });
+  }, [room?.code, state]);
 
   function roomClock(snapshot: Snapshot) {
     const now = Date.now();
@@ -634,7 +659,7 @@ export default function Page() {
                       cinema={cinema.active} cinemaCaptions={cinemaCaptions}
                       onVlcHost={(host) => setVlcHostClip(host ? current.key : null)}
                       onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
-                    : <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
+                    : <Player key={youtubeRetry} ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
@@ -644,7 +669,10 @@ export default function Page() {
                   }}><Play size={18}/> {current.file || current.direct ? "Activer la lecture et le son" : "Activer le lecteur"}</button>}
                   {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture indisponible</b><span>{playerError}</span>
                     {current.direct ? <button type="button" className="button secondary" onClick={() => { setPlayerError(""); setVlcRetry((value) => value + 1); }}>Reconnecter</button>
-                      : !current.file && <a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a>}</div>}
+                      : !current.file && <>
+                        <button type="button" className="button secondary" onClick={() => { setPlayerError(""); setYoutubeRetry((value) => value + 1); }}>Relancer le lecteur</button>
+                        <a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a>
+                      </>}</div>}
                 </> : <div className="empty-stage">
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="rings" aria-hidden="true"><div/><div/><div/><div/></div>
@@ -726,7 +754,7 @@ export default function Page() {
                   </select>
                 </label>}
                 <RoomEffectButton video/>
-                {embeddedControls && <RoomNativeVideoControls/>}
+                {embeddedControls && <RoomYoutubeCursor/>}
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
                   {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
@@ -797,8 +825,10 @@ export default function Page() {
                   onClick={focusVideoLink}><Plus size={19}/></button>
               </>}>
               <div className="panel-content">
-                {queue.length ? <ol className="clip-list">{queue.map((clip, index) => <li className="queue-clip" key={clip.key}>
-                  <Thumb clip={clip}/><div className="clip-copy"><b>{clip.title}</b><small>{clip.by}</small></div>
+                {current || queue.length ? <ol className="clip-list">
+                {current && <li className="queue-clip queue-current"><Thumb clip={current}/><ClipTitle clip={current} current/></li>}
+                {queue.map((clip, index) => <li className="queue-clip" key={clip.key}>
+                  <Thumb clip={clip}/><ClipTitle clip={clip}/>
                   <div className="clip-actions">
                     <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>
                     {canControl && <><button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button><button className="icon-btn" title="Placer en tête" aria-label="Placer en tête" disabled={index === 0} onClick={() => void send({ action: "move", key: clip.key })}><ArrowUpToLine size={15}/></button><button className="icon-btn" title="Retirer de la file" aria-label="Retirer de la file" onClick={() => void send({ action: "remove", key: clip.key })}><Trash2 size={15}/></button></>}

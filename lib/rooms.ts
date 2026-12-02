@@ -2,7 +2,8 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, fileRates, positionAt, reactions, videoId, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
+import { availableRates, fileRates, needsYoutubeTitle, positionAt, reactions, videoId, videoLink,
+  youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot } from "./projection";
 
 export class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -135,25 +136,33 @@ export async function getRoom(code: string, token: string) {
   return snapshot(room, token, state);
 }
 
+async function getYoutubeTitle(id: string) {
+  try {
+    const watch = `https://www.youtube.com/watch?v=${id}`;
+    const result = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { signal: AbortSignal.timeout(3500) });
+    if (result.ok) {
+      const metadata = await result.json<{ title?: string }>();
+      return label(metadata.title, 160);
+    }
+  } catch {
+    // Keep the existing label and allow a later lookup.
+  }
+  return "";
+}
+
 async function clipFor(input: unknown, name: string): Promise<Clip> {
   const video = typeof input === "string" ? videoLink(input) : null;
   if (!video) throw new RequestError(400, "Colle un lien vers une vidéo YouTube.");
-  let title = `Vidéo YouTube · ${video.id}`;
-  try {
-    const watch = `https://www.youtube.com/watch?v=${video.id}`;
-    const result = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { signal: AbortSignal.timeout(1800) });
-    if (result.ok) {
-      const metadata = await result.json<{ title?: string }>();
-      title = label(metadata.title, 160) || title;
-    }
-  } catch {
-    // The video id remains usable when metadata is unavailable.
-  }
+  const title = await getYoutubeTitle(video.id) || youtubeFallbackTitle(video.id);
   return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
 }
 
 function newClip(id: string, name: string): Clip {
-  return { id, key: crypto.randomUUID(), title: `Vidéo YouTube · ${id}`, start: 0, by: name, votes: [] };
+  return { id, key: crypto.randomUUID(), title: youtubeFallbackTitle(id), start: 0, by: name, votes: [] };
+}
+
+function youtubeClips(state: Salon) {
+  return state.current ? [state.current, ...state.queue] : state.queue;
 }
 
 function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
@@ -164,7 +173,8 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
   state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now, rate };
 }
 
-function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean, clip?: Clip, direct?: Clip[]) {
+function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean,
+  clip?: Clip, direct?: Clip[], titles?: Map<string, string>) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
   const canControl = host || state.control === "all" || Boolean(state.current?.file || state.current?.direct);
   const requiresControl = ["playback", "rate", "next", "take", "move", "remove", "end"].includes(String(input.action));
@@ -216,11 +226,23 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       state.queue.push(...clips);
       break;
     }
+    case "playlist-titles": {
+      if (!titles?.size) return false;
+      let updated = false;
+      for (const entry of youtubeClips(state)) {
+        const title = titles.get(entry.id);
+        if (title && needsYoutubeTitle(entry)) {
+          entry.title = title;
+          updated = true;
+        }
+      }
+      return updated;
+    }
     case "video-info": {
       if (!state.current || state.current.file || state.current.direct || state.current.key !== input.key) return false;
       const title = label(input.title, 160);
       let changed = false;
-      if (title && state.current.title === `Vidéo YouTube · ${state.current.id}`) {
+      if (title && needsYoutubeTitle(state.current)) {
         state.current.title = title;
         changed = true;
       }
@@ -356,15 +378,25 @@ export async function updateRoom(code: string, token: string, input: Record<stri
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
   const direct = input.action === "add-direct" && Array.isArray(file)
     ? file.map((entry) => ({ ...entry, by: own.name })) : undefined;
+  let titles: Map<string, string> | undefined;
+  if (input.action === "playlist-titles") {
+    const requested = input.ids;
+    if (!Array.isArray(requested) || !requested.length || requested.length > youtubeTitleBatch) {
+      throw new RequestError(400, "Titres demandés invalides.");
+    }
+    const candidates = new Set(youtubeClips(parseState(room.state)).filter(needsYoutubeTitle).map((entry) => entry.id));
+    const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && candidates.has(id)))];
+    titles = new Map(await Promise.all(ids.map(async (id) => [id, await getYoutubeTitle(id)] as const)));
+  }
   for (let attempt = 0; attempt < 6; attempt++) {
     const latest = attempt === 0 ? room : await roomRow(code);
     const state = parseState(latest.state);
-    if (!apply(state, input, token, own.name, latest.host === token, clip, direct)) return snapshot(latest, token, state);
+    if (!apply(state, input, token, own.name, latest.host === token, clip, direct, titles)) return snapshot(latest, token, state);
     const version = latest.version + 1;
     const now = Date.now();
     const write = await db.update(rooms).set({
       version, state: JSON.stringify(state), updatedAt: now,
-      ...(input.action !== "video-info" ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
+      ...(input.action !== "video-info" && input.action !== "playlist-titles" ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
     })
       .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();
     if (write) return snapshot({ ...latest, version }, token, state);
