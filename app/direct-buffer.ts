@@ -20,12 +20,12 @@ function slot(buffer: SourceBuffer, signal: AbortSignal, operation: () => void) 
 }
 
 export function startDirectBuffer(
-  source: MediaSource, duration: number, audio: boolean, getSegment: (index: number) => Promise<ArrayBuffer>,
+  source: MediaSource, duration: number, audio: boolean, quality: 1080 | undefined, getSegment: (index: number) => Promise<ArrayBuffer>,
   position: () => number, onError: (message: string) => void,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
-  const mime = audio ? directCodec.replace(/"$/, ', mp4a.40.2"') : directCodec;
+  const mime = directCodec(quality, audio);
 
   async function fill() {
     try {

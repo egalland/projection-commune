@@ -52,7 +52,7 @@ function waitForIce(peer: RTCPeerConnection): Promise<void> {
   });
 }
 
-function packetMetadata(raw: string): { number?: number; size?: number; error?: string; subtitle?: boolean; audio?: number } {
+function packetMetadata(raw: string): { number?: number; size?: number; error?: string; subtitle?: boolean; audio?: number; bitmap?: number } {
   try {
     const data: unknown = JSON.parse(raw);
     return data && typeof data === "object" ? data : {};
@@ -75,8 +75,9 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
   const publications = new Map<string, RTCPeerConnection>();
   let guest: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
-  let download: Download | undefined;
-  let transfers: Promise<unknown> = Promise.resolve();
+  let captionChannel: RTCDataChannel | undefined;
+  const downloads = new Map<boolean, Download>();
+  const transfers = new Map<boolean, Promise<unknown>>();
   let cursor = 0;
   let host = false;
   let failed = false;
@@ -87,10 +88,10 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
     onProblem(error instanceof Error ? error.message : "Le partage direct n’a pas pu démarrer.");
   }
 
-  function cancelDownload(error: Error) {
-    if (!download) return;
-    const pending = download;
-    download = undefined;
+  function cancelDownload(error: Error, subtitle: boolean) {
+    const pending = downloads.get(subtitle);
+    if (!pending) return;
+    downloads.delete(subtitle);
     clearTimeout(pending.timer);
     pending.reject(error);
   }
@@ -102,10 +103,11 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
       signal: abort.signal });
   }
 
-  async function fetchLocal(number: number, subtitle: boolean, audio?: number) {
+  async function fetchLocal(number: number, subtitle: boolean, audio?: number, bitmap?: number) {
     if (!localKey) throw new Error("Reconnecte l’assistant VLC de la personne qui partage.");
     const query = new URLSearchParams({ id: clip.id, n: String(number) });
     if (!subtitle && audio !== undefined) query.set("audio", String(audio));
+    if (!subtitle && bitmap !== undefined) query.set("bitmap", String(bitmap));
     const result = await companionRequest(`/${subtitle ? "subtitle" : "segment"}?${query}`, localKey, { signal: abort.signal });
     const data = await result.arrayBuffer();
     if (!data.byteLength || data.byteLength > maxDirectSegment) throw new Error("Le segment vidéo est invalide.");
@@ -116,13 +118,14 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
     let sending = false;
     peerChannel.onmessage = async (event) => {
       if (sending || typeof event.data !== "string" || abort.signal.aborted) return;
-      const { number, subtitle: requestedSubtitle, audio } = packetMetadata(event.data);
+      const { number, subtitle: requestedSubtitle, audio, bitmap } = packetMetadata(event.data);
       if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) return;
       const subtitle = requestedSubtitle === true;
       if (audio !== undefined && (!Number.isSafeInteger(audio) || audio < 0)) return;
+      if (bitmap !== undefined && (!Number.isSafeInteger(bitmap) || bitmap < 0)) return;
       sending = true;
       try {
-        const data = await fetchLocal(number, subtitle, audio);
+        const data = await fetchLocal(number, subtitle, audio, bitmap);
         if (peerChannel.readyState !== "open") return;
         peerChannel.send(JSON.stringify({ number, subtitle, size: data.byteLength }));
         for (let offset = 0; offset < data.byteLength; offset += packetSize) {
@@ -137,28 +140,28 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
     };
   }
 
-  function receive(event: MessageEvent) {
-    const pending = download;
+  function receive(event: MessageEvent, text: boolean) {
+    const pending = downloads.get(text);
     if (!pending) return;
     if (typeof event.data === "string") {
       const { number, size, error, subtitle } = packetMetadata(event.data);
       if (number !== pending.number || (subtitle === true) !== pending.subtitle) return;
       if (error || typeof size !== "number" || !Number.isInteger(size) || size <= 0 || size > maxDirectSegment) {
-        cancelDownload(new Error(error || "Segment distant invalide."));
+        cancelDownload(new Error(error || "Segment distant invalide."), text);
       } else {
         pending.data = new Uint8Array(size);
         pending.written = 0;
       }
     } else if (pending.data && event.data instanceof ArrayBuffer) {
       if (pending.written + event.data.byteLength > pending.data.length) {
-        cancelDownload(new Error("Le segment distant est trop long."));
+        cancelDownload(new Error("Le segment distant est trop long."), text);
         return;
       }
       pending.data.set(new Uint8Array(event.data), pending.written);
       pending.written += event.data.byteLength;
       if (pending.written === pending.data.length) {
         clearTimeout(pending.timer);
-        download = undefined;
+        downloads.delete(text);
         pending.resolve(pending.data.buffer);
       }
     }
@@ -194,8 +197,12 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
       guest = new RTCPeerConnection({ iceServers });
       channel = guest.createDataChannel("projection", { ordered: true });
       channel.binaryType = "arraybuffer";
-      channel.onmessage = receive;
-      channel.onclose = () => cancelDownload(new Error("La connexion au PC qui partage a été fermée."));
+      channel.onmessage = (event) => receive(event, false);
+      channel.onclose = () => cancelDownload(new Error("La connexion au PC qui partage a été fermée."), false);
+      captionChannel = guest.createDataChannel("sous-titres", { ordered: true });
+      captionChannel.binaryType = "arraybuffer";
+      captionChannel.onmessage = (event) => receive(event, true);
+      captionChannel.onclose = () => cancelDownload(new Error("La connexion des sous-titres a été fermée."), true);
       await guest.setLocalDescription(await guest.createOffer());
       await sendSignal(clip.direct.owner, guest, "offer");
     }
@@ -225,30 +232,37 @@ export function connectDirect(code: string, clip: Clip, token: string, localKey:
   })();
   void ready.catch(fail);
 
-  function requestPiece(number: number, subtitle: boolean, audio?: number) {
-    const piece = transfers.then(async (): Promise<ArrayBuffer> => {
+  function requestPiece(number: number, subtitle: boolean, audio?: number, bitmap?: number) {
+    const piece = (transfers.get(subtitle) ?? Promise.resolve()).then(async (): Promise<ArrayBuffer> => {
       await ready;
       if (abort.signal.aborted) throw new Error("Partage arrêté.");
-      if (host) return fetchLocal(number, subtitle, audio);
-      if (channel?.readyState !== "open") throw new Error("La connexion au PC qui partage est coupée.");
+      if (host) return fetchLocal(number, subtitle, audio, bitmap);
+      const connection = subtitle ? captionChannel : channel;
+      if (subtitle) {
+        const until = Date.now() + 3000;
+        while (connection?.readyState === "connecting" && Date.now() < until && !abort.signal.aborted) await wait(50);
+      }
+      if (connection?.readyState !== "open") throw new Error("La connexion au PC qui partage est coupée.");
       return new Promise((resolve, reject) => {
-        download = { number, subtitle, resolve, reject, written: 0,
-          timer: setTimeout(() => cancelDownload(new Error("Le PC distant met trop de temps à envoyer ce passage.")), 50_000) };
-        try { channel!.send(JSON.stringify({ number, subtitle, audio })); }
-        catch { cancelDownload(new Error("Impossible de demander la vidéo au PC distant.")); }
+        downloads.set(subtitle, { number, subtitle, resolve, reject, written: 0,
+          timer: setTimeout(() => {
+            cancelDownload(new Error(subtitle ? "La piste de sous-titres met trop de temps à arriver." : "Le PC distant met trop de temps à envoyer ce passage."), subtitle);
+          }, subtitle ? 95_000 : bitmap !== undefined ? 155_000 : 65_000) });
+        try { connection.send(JSON.stringify({ number, subtitle, audio, bitmap })); }
+        catch { cancelDownload(new Error("Impossible de joindre le PC distant."), subtitle); }
       });
     });
-    transfers = piece.catch(() => {});
+    transfers.set(subtitle, piece.catch(() => {}));
     return piece;
   }
 
   return {
     ready,
-    segment: (number: number, audio?: number) => requestPiece(number, false, audio),
+    segment: (number: number, audio?: number, bitmap?: number) => requestPiece(number, false, audio, bitmap),
     subtitle: (number: number) => requestPiece(number, true),
     close() {
       abort.abort();
-      cancelDownload(new Error("Partage arrêté."));
+      for (const kind of downloads.keys()) cancelDownload(new Error("Partage arrêté."), kind);
       guest?.close();
       for (const peer of publications.values()) peer.close();
     },

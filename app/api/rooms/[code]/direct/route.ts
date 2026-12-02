@@ -33,8 +33,12 @@ function isFilm(entry: unknown): entry is DirectFile {
     (film.audioTracks === undefined || Array.isArray(film.audioTracks) && film.audioTracks.length <= 96 &&
       film.audioTracks.every((track, index) => track?.id === index && typeof track.default === "boolean" &&
         typeof track.label === "string" && track.label.length > 0 && track.label.length <= 80)) &&
-    (film.subtitles === undefined || Array.isArray(film.subtitles) && film.subtitles.length <= 20 &&
-      film.subtitles.every((label) => typeof label === "string" && label.length > 0 && label.length <= 80));
+    (film.subtitles === undefined || Array.isArray(film.subtitles) && film.subtitles.length <= 64 &&
+      film.subtitles.every((label) => typeof label === "string" && label.length > 0 && label.length <= 80)) &&
+    (film.bitmapSubtitles === undefined || Array.isArray(film.bitmapSubtitles) && film.bitmapSubtitles.length <= 64 &&
+      film.bitmapSubtitles.every((index) => typeof index === "number" && Number.isSafeInteger(index) &&
+        index >= 0 && index < (film.subtitles?.length ?? 0))) &&
+    (film.quality === undefined || film.quality === 1080);
 }
 
 export async function GET(request: Request, { params }: Context) {
@@ -69,7 +73,7 @@ export async function POST(request: Request, { params }: Context) {
         key: film.id, id: film.id, title: film.name.trim(), start: 0, by: "", votes: [],
         direct: { owner: sender, duration: film.duration, audio: film.audio,
           audioTracks: film.audioTracks?.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })),
-          subtitles: film.subtitles },
+          subtitles: film.subtitles, bitmapSubtitles: film.bitmapSubtitles, quality: film.quality },
       }));
       return Response.json(await updateRoom(code, token, { action: "add-direct" }, clips), { headers });
     }

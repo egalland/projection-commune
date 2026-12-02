@@ -129,6 +129,7 @@ export type PlayerReading = { time: number; duration: number; rate: number; mode
 export type PlayerHandle = {
   command(input?: { position?: number; playing?: boolean; rate?: number }): void;
   reading(): PlayerReading | null;
+  activateSound?(): void;
 };
 type Props = {
   clip: Clip;

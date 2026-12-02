@@ -12,9 +12,10 @@ Sur le PC Windows qui partage :
 Sous-titres et audio
 Les SRT du même nom ou portant un suffixe de langue (Film.fr.srt) sont
 détectés à côté de la vidéo. Si le nom diffère, sélectionne le film et le
-SRT ensemble. Dans le salon, chacun choisit sa piste audio et ses
-sous-titres sous le lecteur. Les sous-titres du navigateur sont désactivés
-à l’ouverture d’un film.
+SRT ensemble. Les pistes de sous-titres intégrées aux MKV sont également
+proposées sous le lecteur, y compris les pistes d’images comme PGS.
+Chacun choisit sa piste audio et ses sous-titres. Les sous-titres du
+navigateur sont désactivés à l’ouverture d’un film.
 
 Le PC qui partage doit disposer de VLC, de FFmpeg avec libx264,
 de FFprobe et de Node.js 22.18 ou plus récent. FFmpeg et FFprobe doivent
@@ -23,9 +24,9 @@ lanceur peut également utiliser ce runtime.
 
 L’autre personne utilise le navigateur. Les films d’origine restent sur
 le PC qui partage. VLC ouvre le fichier d’origine et le navigateur reçoit
-les passages encodés en 720p. Le navigateur de l’hôte est silencieux pour
-éviter d’entendre deux fois la vidéo. Garde VLC, l’assistant et l’onglet
-du salon ouverts pendant la séance.
+les passages encodés en 1080p. L’hôte peut choisir où écouter, dans VLC
+ou dans le navigateur, avec le bouton Son sous le lecteur. Garde VLC,
+l’assistant et l’onglet du salon ouverts pendant la séance.
 
 Le navigateur distant doit pouvoir établir une connexion WebRTC directe.
 Certains réseaux bloquent cette connexion. Le mode « Fichier » du site
