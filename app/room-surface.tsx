@@ -21,17 +21,20 @@ const stillRefreshInterval = 520;
 const effectFeedInterval = 480;
 const preferenceKey = "projection-room-preferences";
 const defaultPrefs = {
-  share: false, cursors: true, effects: true, cursorEffects: true, appearance: defaultAppearance, png: "",
+  share: false, cursors: true, effects: true, cursorEffects: true, selfCursorEffects: true, appearance: defaultAppearance, png: "",
   intensity: "normal" as EffectLevel, range: "normal" as EffectLevel,
+  videoIntensity: undefined as EffectLevel | undefined, videoRange: undefined as EffectLevel | undefined,
 };
 type Prefs = typeof defaultPrefs;
+type EffectPreference = "intensity" | "range" | "videoIntensity" | "videoRange";
+type EffectLevels = { intensity: EffectLevel; range: EffectLevel };
 type EffectOnScreen = RoomEffect & { expires: number; age: number };
 type Menu = { point: SignalPoint | null; video: boolean; left: number; top: number; dialog: HTMLDialogElement | null };
 type Armed = { kinds: EffectKind[]; video: boolean };
 const preferenceContext = createContext<{
   prefs: Prefs;
-  setPreference(name: "share" | "cursors" | "effects" | "cursorEffects", value: boolean): void;
-  setEffectLevel(name: "intensity" | "range", value: EffectLevel): void;
+  setPreference(name: "share" | "cursors" | "effects" | "cursorEffects" | "selfCursorEffects", value: boolean): void;
+  setEffectLevel(name: EffectPreference, value: EffectLevel): void;
   setAppearance(value: CursorAppearance): void;
   setCursorPng(value: string): void;
   openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
@@ -39,12 +42,42 @@ const preferenceContext = createContext<{
   armed: Armed | null;
 } | null>(null);
 
+function effectLevels(prefs: Prefs, video: boolean): EffectLevels {
+  return {
+    intensity: (video ? prefs.videoIntensity : undefined) ?? prefs.intensity,
+    range: (video ? prefs.videoRange : undefined) ?? prefs.range,
+  };
+}
+
+function showsLocalCursorEffects(prefs: Prefs) {
+  return prefs.selfCursorEffects && prefs.appearance.animation !== "none";
+}
+
+function EffectDisplaySettings({ video = false }: { video?: boolean }) {
+  const value = useContext(preferenceContext);
+  if (!value) return null;
+  const { prefs, setEffectLevel } = value;
+  const { intensity, range } = effectLevels(prefs, video);
+  return <div className="effect-display-settings" role="group" aria-label={video ? "Affichage des effets vidéo" : "Affichage des effets"}>
+    <label>Intensité des effets
+      <select value={intensity} onChange={(event) => setEffectLevel(video ? "videoIntensity" : "intensity", readEffectLevel(event.currentTarget.value))}>
+        {Object.entries(effectIntensity).map(([key, setting]) => <option key={key} value={key}>{setting.label}</option>)}
+      </select>
+    </label>
+    <label>Portée des effets
+      <select value={range} onChange={(event) => setEffectLevel(video ? "videoRange" : "range", readEffectLevel(event.currentTarget.value))}>
+        {Object.entries(effectRange).map(([key, setting]) => <option key={key} value={key}>{setting.label}</option>)}
+      </select>
+    </label>
+  </div>;
+}
+
 export function RoomSignalSettings() {
   const value = useContext(preferenceContext);
   const [readingPng, setReadingPng] = useState(false);
   const [pngError, setPngError] = useState("");
   if (!value) return null;
-  const { prefs, setPreference, setEffectLevel, setAppearance, setCursorPng } = value;
+  const { prefs, setPreference, setAppearance, setCursorPng } = value;
   const size = prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize);
   return <section className="settings-card signal-settings" data-signal-zone="preferences">
     <div className="signal-settings-title"><div className="settings-icon"><MousePointer2 size={19}/></div><b>Curseurs et effets</b></div>
@@ -53,18 +86,9 @@ export function RoomSignalSettings() {
     <label><span>Voir les effets</span><input type="checkbox" role="switch" checked={prefs.effects} onChange={(event) => setPreference("effects", event.target.checked)}/></label>
     <label><span>Voir les animations des autres curseurs</span><input type="checkbox" role="switch" checked={prefs.cursorEffects}
       onChange={(event) => setPreference("cursorEffects", event.target.checked)}/></label>
-    <div className="effect-display-settings" role="group" aria-label="Affichage des effets">
-      <label>Intensité des effets
-        <select value={prefs.intensity} onChange={(event) => setEffectLevel("intensity", readEffectLevel(event.currentTarget.value))}>
-          {Object.entries(effectIntensity).map(([key, setting]) => <option key={key} value={key}>{setting.label}</option>)}
-        </select>
-      </label>
-      <label>Portée des effets
-        <select value={prefs.range} onChange={(event) => setEffectLevel("range", readEffectLevel(event.currentTarget.value))}>
-          {Object.entries(effectRange).map(([key, setting]) => <option key={key} value={key}>{setting.label}</option>)}
-        </select>
-      </label>
-    </div>
+    <label><span>Voir l’animation de mon curseur</span><input type="checkbox" role="switch" checked={prefs.selfCursorEffects}
+      onChange={(event) => setPreference("selfCursorEffects", event.target.checked)}/></label>
+    <EffectDisplaySettings/>
     <div className="cursor-personalization">
       <label>Style du curseur<select value={prefs.appearance.skin} onChange={(event) => {
         const appearance = readAppearance({ ...prefs.appearance, skin: event.target.value });
@@ -119,14 +143,15 @@ export function RoomVideoEffectTarget() {
 
 export function RoomYoutubePointerSurface({ onClick }: { onClick?(): void }) {
   const value = useContext(preferenceContext);
-  if (!value?.prefs.share) return null;
-  return <div className="youtube-pointer-surface" aria-hidden="true" onClick={onClick}/>;
+  if (!value || !(value.prefs.share || showsLocalCursorEffects(value.prefs))) return null;
+  return <div className="youtube-pointer-surface" data-local-only={!value.prefs.share || undefined}
+    aria-hidden="true" onClick={onClick}/>;
 }
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
 
-function CursorGlyph({ skin, animation, size, imageSrc, preview = false }: {
-  skin?: CursorSkin; animation?: CursorAnimation; size?: number; imageSrc?: string; preview?: boolean;
+function CursorGlyph({ skin, animation, size, imageSrc, preview = false, decorationsOnly = false }: {
+  skin?: CursorSkin; animation?: CursorAnimation; size?: number; imageSrc?: string; preview?: boolean; decorationsOnly?: boolean;
 }) {
   const [failedSrc, setFailedSrc] = useState("");
   const showImage = Boolean(imageSrc && imageSrc !== failedSrc);
@@ -138,8 +163,8 @@ function CursorGlyph({ skin, animation, size, imageSrc, preview = false }: {
     style={{ "--cursor-color": cursorSkins[appearance.skin].color,
       "--cursor-render-size": `${edge}px`, "--cursor-scale": edge / 32 } as React.CSSProperties}>
     {appearance.animation !== "none" && (appearance.animation !== "trail" || preview) && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
-    {showImage ? <img src={imageSrc} alt="" draggable={false} onError={() => setFailedSrc(imageSrc || "")}/>
-      : <><Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/></>}
+    {!decorationsOnly && (showImage ? <img src={imageSrc} alt="" draggable={false} onError={() => setFailedSrc(imageSrc || "")}/>
+      : <><Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/></>)}
   </span>;
 }
 
@@ -201,12 +226,13 @@ function Marker({ root, point, children, className, trailColor, cursorSize = def
     element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 22 - cursorSize * .73 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
     const previous = last.current;
+    const local = className === "local-cursor-effects";
     const follow = Boolean(animate && previous && (previous.zone === point.zone
       || Math.hypot(current.x - previous.x, current.y - previous.y) < 130));
     element.dataset.animate = String(follow);
     if (trailColor && follow && previous
       && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const renderedTransform = typeof DOMMatrixReadOnly !== "undefined" ? getComputedStyle(element).transform : "none";
+      const renderedTransform = !local && typeof DOMMatrixReadOnly !== "undefined" ? getComputedStyle(element).transform : "none";
       const drawn = renderedTransform === "none" ? null : new DOMMatrixReadOnly(renderedTransform);
       const segment = trailSegment(drawn ? { x: drawn.m41, y: drawn.m42 } : previous, current);
       if (segment) {
@@ -218,7 +244,7 @@ function Marker({ root, point, children, className, trailColor, cursorSize = def
           const transform = `translate3d(${segment.x}px, ${segment.y}px, 0) rotate(${segment.angle}rad)`;
           trailAnimations.current[index] = segmentNode.animate([
             { opacity: 0.48, transform: `${transform} scaleX(0.015)` },
-            { opacity: 0.9, transform: `${transform} scaleX(1)`, offset: cursorFollowDuration / trailDuration, easing: "ease-out" },
+            { opacity: 0.9, transform: `${transform} scaleX(1)`, offset: (local ? 55 : cursorFollowDuration) / trailDuration, easing: "ease-out" },
             { opacity: 0.32, transform: `${transform} scaleX(1)`, offset: 0.52, easing: "ease-in-out" },
             { opacity: 0, transform: `${transform} scaleX(1) scaleY(.4)` },
           ], { duration: trailDuration, easing: "linear" });
@@ -255,7 +281,69 @@ function Marker({ root, point, children, className, trailColor, cursorSize = def
   </>;
 }
 
-function VisualEffect({ effect, intensity, range }: { effect: EffectOnScreen; intensity: EffectLevel; range: EffectLevel }) {
+function LocalCursorEffects({ root, appearance, size }: {
+  root: RefObject<HTMLDivElement | null>; appearance: CursorAppearance; size: number;
+}) {
+  const [point, setPoint] = useState<SignalPoint | null>(null);
+  const hasTrail = appearance.animation === "trail" || appearance.animation === "comet";
+  useEffect(() => {
+    const surface = root.current;
+    if (!surface) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    let last = -Infinity;
+    let pending: { x: number; y: number } | null = null;
+    function draw(now: number) {
+      frame = 0;
+      if (!pending) return;
+      if (hasTrail && now - last < 32) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      const { x, y } = pending;
+      pending = null;
+      last = now;
+      if (surface) setPoint(normalizePoint("page", surface.getBoundingClientRect(), x, y));
+    }
+    function move(event: globalThis.PointerEvent) {
+      if (event.pointerType !== "mouse" || reduced.matches) return;
+      pending = { x: event.clientX, y: event.clientY };
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+    function hide() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pending = null;
+      setPoint(null);
+    }
+    function intoFrame(event: globalThis.PointerEvent) {
+      if (event.relatedTarget instanceof HTMLIFrameElement) hide();
+    }
+    surface.addEventListener("pointermove", move);
+    surface.addEventListener("pointerover", move);
+    surface.addEventListener("pointerleave", hide);
+    surface.addEventListener("pointerout", intoFrame);
+    window.addEventListener("blur", hide);
+    reduced.addEventListener("change", hide);
+    return () => {
+      cancelAnimationFrame(frame);
+      surface.removeEventListener("pointermove", move);
+      surface.removeEventListener("pointerover", move);
+      surface.removeEventListener("pointerleave", hide);
+      surface.removeEventListener("pointerout", intoFrame);
+      window.removeEventListener("blur", hide);
+      reduced.removeEventListener("change", hide);
+    };
+  }, [root, hasTrail]);
+
+  if (!point) return null;
+  return <Marker root={root} point={point} className="local-cursor-effects" cursorSize={size}
+    trailColor={hasTrail ? cursorSkins[appearance.skin].color : undefined}>
+    <CursorGlyph {...appearance} size={size} decorationsOnly/>
+  </Marker>;
+}
+
+function VisualEffect({ effect, intensity, range }: { effect: EffectOnScreen } & EffectLevels) {
   const level = effectIntensity[intensity];
   return <>{(effect.kinds ?? [effect.kind]).map((kind, slot) => {
     const { icon, color } = roomEffects[kind];
@@ -347,8 +435,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         cursors: typeof saved.cursors === "boolean" ? saved.cursors : localStorage.getItem("projection-cursors") !== "off",
         effects: receivesEffects.current,
         cursorEffects: typeof saved.cursorEffects === "boolean" ? saved.cursorEffects : receivesEffects.current,
+        selfCursorEffects: saved.selfCursorEffects !== false,
         intensity: readEffectLevel(saved.intensity),
         range: readEffectLevel(saved.range),
+        videoIntensity: saved.videoIntensity === undefined ? undefined : readEffectLevel(saved.videoIntensity),
+        videoRange: saved.videoRange === undefined ? undefined : readEffectLevel(saved.videoRange),
         appearance: appearanceRef.current,
         png: bytes ? saved.png : "",
       };
@@ -368,7 +459,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     return () => { active = false; };
   }, [prefs.png, pngBytes, nativeSize]);
 
-  function setPreference(name: "share" | "cursors" | "effects" | "cursorEffects", value: boolean) {
+  function setPreference(name: "share" | "cursors" | "effects" | "cursorEffects" | "selfCursorEffects", value: boolean) {
     if (name === "effects") receivesEffects.current = value;
     savePreferences({ [name]: value });
     if (name === "share" && !value) {
@@ -676,7 +767,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     event.preventDefault();
     const trigger = loaded.current ? opener.current : document.activeElement;
     if (loaded.current) clearArmed(false);
-    openAt(point, event.clientX, event.clientY, trigger instanceof HTMLElement ? trigger : null, false, event.target);
+    openAt(point, event.clientX, event.clientY, trigger instanceof HTMLElement ? trigger : null, point.zone === "stage", event.target);
   }
 
   function openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean) {
@@ -760,8 +851,9 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     style={{ left: menu.left, top: menu.top }} onKeyDown={(event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clearArmed(false); closeMenu(); }
     }}>
-    <div className="effect-menu-heading"><b>{menu.point ? "Effets à cet endroit" : "Choisir les effets"}</b>
+    <div className="effect-menu-heading"><b>{menu.video ? "Effets sur la vidéo" : menu.point ? "Effets à cet endroit" : "Choisir les effets"}</b>
       <button className="icon-btn" type="button" aria-label="Fermer la palette" onClick={closeMenu}><X size={17}/></button></div>
+    {menu.video && <EffectDisplaySettings video/>}
     <div className="effect-grid">
       {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
         <button type="button" key={kind} aria-pressed={menu.point ? undefined : selected.includes(kind)}
@@ -784,6 +876,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
+        {showsLocalCursorEffects(prefs) && <LocalCursorEffects root={main} appearance={prefs.appearance}
+          size={prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize)}/>}
         {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
           cursorSize={cursor.size ?? (cursor.image ? cursorEdge : defaultCursorSize)}
           trailColor={prefs.cursorEffects && (cursor.animation === "trail" || cursor.animation === "comet")
@@ -793,7 +887,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
           <b>{cursor.name}</b>
         </Marker>)}
         {prefs.effects && effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
-          <VisualEffect effect={effect} intensity={prefs.intensity} range={prefs.range}/>
+          <VisualEffect effect={effect} {...effectLevels(prefs, effect.zone === "stage")}/>
         </Marker>)}
       </div>}
       {armed && <span ref={placementCursor} className="effect-placement-cursor" aria-hidden="true" hidden>

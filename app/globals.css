@@ -80,6 +80,9 @@ h1 { margin-top: 7px; font-size: clamp(2.45rem, 4.65vw, 4.45rem); letter-spacing
 @media (hover: none) and (pointer: coarse) {
   .youtube-pointer-surface { display: none; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .youtube-pointer-surface[data-local-only] { display: none; }
+}
 .file-player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #080a10; }
 .file-volume { display: inline-flex; gap: 5px; align-items: center; }
 .file-volume input { width: clamp(36px, 8vw, 75px); accent-color: var(--lime); }
@@ -400,9 +403,10 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 
 .heading-actions { display: flex; align-items: center; gap: 8px; }
 .room-signal-layer { position: absolute; z-index: 8; inset: 0; pointer-events: none; overflow: clip; }
-.room-cursor, .room-effect-marker { position: absolute; inset: 0 auto auto 0; will-change: transform; }
+.room-cursor, .room-effect-marker, .local-cursor-effects { position: absolute; inset: 0 auto auto 0; will-change: transform; }
+.local-cursor-effects { z-index: 2; }
 .room-cursor[data-animate="true"] { transition: transform 165ms linear; }
-.room-cursor[hidden], .room-effect-marker[hidden] { display: none; }
+.room-cursor[hidden], .room-effect-marker[hidden], .local-cursor-effects[hidden] { display: none; }
 .signal-settings { display: grid; gap: 0; padding: 12px 13px 8px; }
 .signal-settings-title { display: flex; align-items: center; gap: 10px; margin-bottom: 5px; }
 .signal-settings label { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 8px 0; font-size: 14px; cursor: pointer; }
@@ -565,7 +569,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 
 
 .effect-display-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-block: 8px; border-top: 1px solid var(--border); }
-.signal-settings .effect-display-settings label { display: grid; gap: 4px; padding: 0; border: 0; cursor: default; }
+.signal-settings .effect-display-settings label, .effect-menu .effect-display-settings label { display: grid; gap: 4px; padding: 0; border: 0; cursor: default; }
 .effect-display-settings select { width: 100%; min-width: 0; min-height: 34px; padding: 5px; font-size: 14px; }
 .cursor-personalization { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 9px; align-items: center; border-top: 1px solid var(--border); padding-block: 8px 3px; }
 .signal-settings .cursor-personalization label { display: grid; justify-content: stretch; grid-column: 1; gap: 4px; border: 0; padding: 0; cursor: default; }
