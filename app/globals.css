@@ -218,10 +218,18 @@ input::placeholder { color: #9690a5; }
 .recent-reactions span { border-radius: 8px; padding: 4px 8px; background: #221d30; }
 
 .clip-list { padding: 0; margin: 11px 0; display: grid; list-style: none; max-height: 420px; overflow: auto; }
-.queue-clip { display: grid; grid-template-columns: 67px 1fr auto; align-items: center; gap: 9px; padding: 8px 0; border-top: 1px solid var(--border); min-width: 0; }
+.queue-clip { display: grid; grid-template-columns: 67px 1fr auto; align-items: center; gap: 9px; padding: 8px 0 8px 6px; border-top: 1px solid var(--border); min-width: 0; }
 .queue-clip:first-child { border-top: 0; }
-.queue-current { background: #d3f7900d; }
-.queue-current small { color: var(--lime); }
+.queue-current {
+  background: linear-gradient(90deg, #353f31, #252b2b);
+  border-radius: 6px; box-shadow: inset 3px 0 var(--lime);
+}
+.queue-current .clip-copy b { color: #f2ffdf; }
+.queue-current .clip-copy small { color: var(--lime); font-weight: 750; }
+.queue-current .clip-copy small::before {
+  content: ""; display: inline-block; vertical-align: .13em; width: .44em; height: .44em;
+  margin-inline-end: .36em; border-radius: 50%; background: currentColor;
+}
 .thumb { aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #342849; display: grid; place-items: center; position: relative; color: var(--violet); }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .clip-copy { min-width: 0; }

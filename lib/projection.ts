@@ -38,6 +38,11 @@ export const videoId = /^[A-Za-z0-9_-]{11}$/;
 export const youtubeTitleBatch = 8;
 export const playlistLimit = 150;
 
+export function nextPlaylistClip(playlist: Clip[], currentKey?: string): Clip | undefined {
+  const index = playlist.findIndex((clip) => clip.key === currentKey);
+  return playlist[index + 1];
+}
+
 export function youtubeFallbackTitle(id: string) {
   return `Vidéo YouTube · ${id}`;
 }

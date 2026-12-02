@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { needsYoutubeTitle, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
+import { needsYoutubeTitle, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
@@ -122,6 +122,8 @@ export default function Page() {
 
   const modal = useRef<HTMLDialogElement>(null);
   const chatList = useRef<HTMLDivElement>(null);
+  const playlistList = useRef<HTMLOListElement>(null);
+  const activePlaylistRow = useRef<HTMLLIElement>(null);
   const chatFollows = useRef(true);
   const sessionAction = useRef(false);
   const ended = useRef("");
@@ -140,12 +142,23 @@ export default function Page() {
   const duration = reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
+  const upcoming = nextPlaylistClip(playlistEntries, current?.key);
   const history = state?.history ?? [];
   const messages = state?.messages ?? [];
   const canControl = room?.canControl ?? false;
   const playing = state?.playback.playing ?? false;
   const playlistFree = Math.min(50 - queue.length + Number(!current && canControl), playlistLimit - playlistEntries.length);
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
+
+  useEffect(() => {
+    const list = playlistList.current;
+    const row = activePlaylistRow.current;
+    if (!list || !row || !list.clientHeight) return;
+    const viewport = list.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
+    else if (bounds.bottom > viewport.bottom) list.scrollTop += Math.min(bounds.top - viewport.top, bounds.bottom - viewport.bottom);
+  }, [room?.code, current?.key, cinema.active, cinemaQueue, cinemaControls]);
 
   useEffect(() => {
     if (!room?.code || !state) return;
@@ -484,11 +497,11 @@ export default function Page() {
     } else setDialogError("Impossible d’ajouter la playlist. Réessaie.");
   }
 
-  function onEnded(length: number) {
+  function onEnded(key: string, length: number) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
     const playback = currentRoom?.state.playback;
-    if (!currentRoom?.canControl || !clip || !playback?.playing) return;
+    if (!currentRoom?.canControl || clip?.key !== key || !playback?.playing) return;
     const signature = `${clip.key}-${playback.changed}`;
     if (ended.current === signature) return;
     ended.current = signature;
@@ -660,9 +673,9 @@ export default function Page() {
                       audioTrack={audioTrack} subtitleTrack={subtitleTrack} browserSound={browserSound}
                       cinema={cinema.active} cinemaCaptions={cinemaCaptions}
                       onVlcHost={(host) => setVlcHostClip(host ? current.key : null)}
-                      onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
+                      onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
                     : <Player key={youtubeRetry} ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
-                    onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
+                    onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
                   {blocked && playing && !playerError && <button className="button primary enable" onClick={() => {
@@ -696,7 +709,7 @@ export default function Page() {
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
                 <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
                 <button className="icon-btn skip-ten" type="button" title="Avancer de 10 secondes" aria-label="Avancer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(10)}><RotateCw size={17}/> <small>10</small></button>
-                <button className="icon-btn next-control" type="button" title="Vidéo suivante" aria-label="Vidéo suivante" disabled={!queue.length || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
+                <button className="icon-btn next-control" type="button" title={upcoming ? `Vidéo suivante · ${upcoming.title}` : "Vidéo suivante"} aria-label="Vidéo suivante" disabled={!upcoming || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
                 <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
                   disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>
                 <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
@@ -800,9 +813,9 @@ export default function Page() {
                   onClick={focusVideoLink}><Plus size={19}/></button>
               </>}>
               <div className="panel-content">
-                {playlistEntries.length ? <ol className="clip-list">{playlistEntries.map((clip, index) => {
+                {playlistEntries.length ? <ol className="clip-list" ref={playlistList}>{playlistEntries.map((clip, index) => {
                   const active = clip.key === current?.key;
-                  return <li className={active ? "queue-clip queue-current" : "queue-clip"} aria-current={active || undefined} key={clip.key}>
+                  return <li className={active ? "queue-clip queue-current" : "queue-clip"} ref={active ? activePlaylistRow : undefined} aria-current={active || undefined} key={clip.key}>
                     <Thumb clip={clip}/><ClipTitle clip={clip} current={active}/>
                     <div className="clip-actions">
                       <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>

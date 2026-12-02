@@ -2,7 +2,7 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, fileRates, needsYoutubeTitle, playlistLimit, positionAt, reactions, videoId, videoLink,
+import { availableRates, fileRates, needsYoutubeTitle, nextPlaylistClip, playlistLimit, positionAt, reactions, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot } from "./projection";
 
 export class RequestError extends Error {
@@ -295,18 +295,22 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       };
       break;
     case "end":
-      if (!state.current || state.current.key !== input.key || !state.playback.playing || state.playback.changed !== input.changed) return false;
-      if (!state.queue.length) {
+    case "next": {
+      if (state.current?.key !== input.key) return false;
+      const ending = input.action === "end";
+      if (ending && (!state.current || !state.playback.playing || state.playback.changed !== input.changed)) return false;
+      const next = nextPlaylistClip(state.playlist, state.current?.key);
+      if (!next) {
+        if (!ending) return false;
         const duration = typeof input.duration === "number" && Number.isFinite(input.duration) ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
         state.playback = { ...state.playback, changed: now, position: duration, playing: false };
         return true;
       }
-    // Falls through to advance the current video.
-    case "next":
-      if (state.current && state.current.key !== input.key) return false;
-      if (!state.queue.length) return false;
-      loadClip(state, state.queue.shift() || null, now, true);
+      const queuedIndex = state.queue.findIndex((entry) => entry.key === next.key);
+      if (queuedIndex >= 0) state.queue.splice(queuedIndex, 1);
+      loadClip(state, next, now, true);
       break;
+    }
     case "take":
       if (playlistIndex < 0 || state.current?.key === input.key) return false;
       if (index >= 0) state.queue.splice(index, 1);
