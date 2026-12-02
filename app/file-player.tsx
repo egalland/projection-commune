@@ -15,6 +15,8 @@ type Props = {
   localKey?: string | null;
   audioTrack?: number;
   subtitleTrack?: number;
+  cinema?: boolean;
+  cinemaCaptions?: HTMLDivElement | null;
   browserSound?: boolean;
   getToken(): string;
   onReading(value: PlayerReading): void;
@@ -32,7 +34,7 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   const [vlcHost, setVlcHost] = useState(false);
   const [directLink, setDirectLink] = useState<ReturnType<typeof connectDirect> | null>(null);
   const textTrack = useRef<TextTrack | null>(null);
-  const activeText = useRef<number | null>(null);
+  const activeText = useRef(false);
   const cachedCaptions = useMemo(() => new Map<number, Promise<ReturnType<typeof readDirectCaptions>>>(), [directLink]);
   const refreshVlc = useRef<(() => Promise<void>) | null>(null);
   const applied = useRef<number | null>(null);
@@ -43,6 +45,24 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   latest.current = props;
   const bitmap = props.subtitleTrack !== undefined && props.directClip?.direct?.bitmapSubtitles?.includes(props.subtitleTrack)
     ? props.subtitleTrack : undefined;
+
+  function displayCaptions(owner = latest.current.cinemaCaptions) {
+    const track = textTrack.current;
+    if (!track || !activeText.current) {
+      owner?.replaceChildren();
+      return;
+    }
+    track.mode = latest.current.cinema ? "hidden" : "showing";
+    if (!owner || !latest.current.cinema) return;
+    const lines = Array.from(track.activeCues ?? [], (cue) => {
+      const line = document.createElement("div");
+      const content = document.createElement("span");
+      content.appendChild((cue as VTTCue).getCueAsHTML());
+      line.appendChild(content);
+      return line;
+    });
+    owner.replaceChildren(...lines);
+  }
 
   function read(): PlayerReading | null {
     const node = video.current;
@@ -202,7 +222,8 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
 
   useLayoutEffect(() => {
     if (textTrack.current) textTrack.current.mode = "disabled";
-    activeText.current = null;
+    activeText.current = false;
+    latest.current.cinemaCaptions?.replaceChildren();
     const selected = props.subtitleTrack;
     if (!directLink || selected === undefined || selected < 0 || bitmap !== undefined) return;
     let active = true;
@@ -217,13 +238,21 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
       if (!active || !node) return;
       const target = textTrack.current ?? node.addTextTrack("subtitles", "Sous-titres du salon", "und");
       textTrack.current = target;
+      target.oncuechange = () => displayCaptions();
       replaceCaptionCues(target, captions);
-      activeText.current = selected;
+      activeText.current = true;
+      displayCaptions();
     }).catch((error: unknown) => {
       if (active) latest.current.onVlcError?.(error instanceof Error ? error.message : "Sous-titre indisponible.");
     });
     return () => { active = false; };
   }, [directLink, props.subtitleTrack, bitmap, cachedCaptions]);
+
+  useLayoutEffect(() => {
+    const owner = props.cinemaCaptions;
+    displayCaptions(owner);
+    return () => owner?.replaceChildren();
+  }, [props.cinema, props.cinemaCaptions]);
 
   useEffect(() => { void refreshVlc.current?.(); }, [props.playback.changed, props.audioTrack, props.subtitleTrack, props.browserSound]);
 
@@ -233,7 +262,7 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   return <video ref={video} className="file-player" aria-label={props.title} src={url || undefined} playsInline preload="metadata"
     muted={vlcHost && !props.browserSound}
     onLoadedMetadata={() => {
-      if (textTrack.current && activeText.current !== null) textTrack.current.mode = "showing";
+      displayCaptions();
       sync(true);
     }} onCanPlay={() => sync()}
     onEnded={(event) => {

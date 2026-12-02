@@ -26,5 +26,4 @@ export function replaceCaptionCues(track: TextTrack, captions: Cue[]) {
   track.mode = "hidden";
   for (const previous of Array.from(track.cues ?? [])) track.removeCue(previous);
   for (const caption of captions) track.addCue(new VTTCue(caption.start, caption.end, caption.text));
-  track.mode = "showing";
 }

@@ -15,7 +15,7 @@ import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
-import { CinemaPanel, useCinema } from "./cinema";
+import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
@@ -73,6 +73,8 @@ export default function Page() {
   const [cinemaQueue, setCinemaQueue] = useState(true);
   const [cinemaAdd, setCinemaAdd] = useState(false);
   const [cinemaControls, setCinemaControls] = useState(true);
+  const { dock, awake: dockAwake } = useCinemaDock(cinema.surface, cinema.active, cinema.active && !cinemaControls);
+  const [cinemaCaptions, setCinemaCaptions] = useState<HTMLDivElement | null>(null);
   const [pendingCode, setPendingCode] = useState("");
   const [name, setName] = useState("");
   const [roomTitle, setRoomTitle] = useState("");
@@ -125,6 +127,8 @@ export default function Page() {
   const audioTrack = directAudioChoice && directAudioChoice.clip === current?.key
     ? directAudioChoice.track : (audioTracks.find((track) => track.default) ?? audioTracks[0])?.id;
   const subtitleTrack = directSubtitleChoice && directSubtitleChoice.clip === current?.key ? directSubtitleChoice.track : undefined;
+  const embeddedControls = current && !current.file && !current.direct;
+  const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
   const duration = reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const history = state?.history ?? [];
@@ -619,13 +623,15 @@ export default function Page() {
         <div className="layout">
           <div className="main-column">
             <section className="player-card" aria-label="Lecteur du salon">
-              <div className="stage-slot"><div className="stage" data-signal-zone="stage">
+              <div className="stage-slot" data-embedded-controls={embeddedControls || undefined}
+                data-bitmap-captions={bitmapCaptions || undefined}><div className="stage" data-signal-zone="stage">
                 {current ? <>
                   {current.file || current.direct
                     ? <FilePlayer key={`${current.key}/${vlcRetry}`} ref={player} code={room!.code} id={current.id} title={current.title}
                       playback={state!.playback} offset={offset.current} getToken={getToken} volume={fileVolume}
                       directClip={current.direct ? current : undefined} localKey={current.direct ? vlcKey : null}
                       audioTrack={audioTrack} subtitleTrack={subtitleTrack} browserSound={browserSound}
+                      cinema={cinema.active} cinemaCaptions={cinemaCaptions}
                       onVlcHost={(host) => setVlcHostClip(host ? current.key : null)}
                       onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
                     : <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
@@ -652,7 +658,10 @@ export default function Page() {
                 {current && <RoomVideoEffectTarget/>}
               </div></div>
 
-              <div className="playback-dock">
+              {cinema.active && <div className="cinema-captions" ref={setCinemaCaptions}/>}
+              {cinema.active && !cinemaControls && <button type="button" className="sr-only cinema-interface-shortcut"
+                onClick={() => setCinemaControls(true)}>Réafficher l’interface</button>}
+              <div className="playback-dock" ref={dock} data-dock-awake={dockAwake || undefined}>
               <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
                 <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
@@ -667,6 +676,8 @@ export default function Page() {
                 <button className="icon-btn cinema-toggle" type="button" aria-label={cinema.active ? "Quitter le plein écran" : "Plein écran du salon"}
                   title={cinema.active ? "Quitter le plein écran" : "Plein écran avec les commandes du salon"}
                   aria-pressed={cinema.active} onClick={toggleCinema}>{cinema.active ? <Minimize size={20}/> : <Maximize size={20}/>}</button>
+                {cinema.active && !cinemaControls && <button type="button" className="icon-btn" data-deposit-control
+                  aria-label="Réafficher l’interface" title="Réafficher l’interface" onClick={() => setCinemaControls(true)}><Eye size={18}/></button>}
               </div>
               {current && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
@@ -797,11 +808,6 @@ export default function Page() {
           </aside>
         </div>
       </main>
-
-      {cinema.active && !cinemaControls && <div className="cinema-recovery" data-deposit-control>
-        <button type="button" className="button secondary" onClick={() => setCinemaControls(true)}><Eye size={17}/> Interface</button>
-        <button type="button" className="button secondary" aria-label="Quitter le plein écran" onClick={toggleCinema}><Minimize size={18}/></button>
-      </div>}
 
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 

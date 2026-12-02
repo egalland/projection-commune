@@ -1,7 +1,7 @@
 "use client";
 
 import { Grip, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 
 type Point = { x: number; y: number };
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
@@ -49,6 +49,56 @@ export function useCinema({ dialogOpen }: { dialogOpen: boolean }) {
   }
 
   return { surface, active: mode !== null, toggle };
+}
+
+export function useCinemaDock(surface: RefObject<HTMLDivElement | null>, active: boolean, hidden: boolean) {
+  const dock = useRef<HTMLDivElement>(null);
+  const [awake, setAwake] = useState(false);
+
+  useLayoutEffect(() => {
+    const root = surface.current;
+    const bar = dock.current;
+    if (!active || !root || !bar) return;
+    const measure = () => root.style.setProperty("--cinema-dock-height", bar.offsetHeight + "px");
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--cinema-dock-height");
+    };
+  }, [active, surface]);
+
+  useEffect(() => {
+    const root = surface.current;
+    const bar = dock.current;
+    if (!hidden || !root || !bar) {
+      setAwake(false);
+      return;
+    }
+
+    function nearBottom(event: globalThis.PointerEvent) {
+      if (!root || !bar) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest(".playback-dock, .effect-menu")) return;
+      const bottom = root.getBoundingClientRect().bottom;
+      const zone = bar.dataset.dockAwake ? bar.offsetHeight + 36 : 52;
+      setAwake(event.clientY >= bottom - zone);
+    }
+
+    function leave() { setAwake(false); }
+
+    root.addEventListener("pointermove", nearBottom);
+    root.addEventListener("pointerdown", nearBottom);
+    root.addEventListener("pointerleave", leave);
+    return () => {
+      root.removeEventListener("pointermove", nearBottom);
+      root.removeEventListener("pointerdown", nearBottom);
+      root.removeEventListener("pointerleave", leave);
+    };
+  }, [hidden, surface]);
+
+  return { dock, awake: hidden && awake };
 }
 
 export function CinemaPanel({ name, title, icon, actions, active, open, onClose, children }: {
