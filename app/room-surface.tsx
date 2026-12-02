@@ -2,12 +2,12 @@
 
 import { Diamond, Flower2, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCursorSize, maxCursorSize, minCursorSize, pngDimensions } from "@/lib/cursor-png";
-import { makeCursorPng } from "./cursor-png";
+import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCursorSize, maxCursorSize, minCursorSize } from "@/lib/cursor-png";
+import { makeCursorPng, nativeCursorCss } from "./cursor-png";
 import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
@@ -73,7 +73,7 @@ export function RoomSignalSettings() {
           catch (error) { setPngError(error instanceof Error ? error.message : "Impossible de lire ce PNG."); }
           finally { setReadingPng(false); }
         }}/></label>
-      <small id="cursor-png-limit">Ton PNG est redimensionné à la taille choisie.</small>
+      <small id="cursor-png-limit">Pour un curseur net à 100 px, choisis un PNG d’au moins 200 px sur son côté le plus long.</small>
       {prefs.png && <button className="button secondary" type="button" onClick={() => { setPngError(""); setCursorPng(""); }}>Retirer le PNG</button>}
       {pngError && <p role="alert">{pngError}</p>}
     </div>
@@ -273,7 +273,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const prefsRef = useRef<Prefs>(defaultPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
-  const [nativePng, setNativePng] = useState<{ source: string; data: string } | null>(null);
+  const [nativePng, setNativePng] = useState<{ source: string; css: string } | null>(null);
+  const pngBytes = useMemo(() => cursorPngBytes(prefs.png), [prefs.png]);
   const [sharingReady, setSharingReady] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
@@ -329,19 +330,13 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const nativeSize = prefs.appearance.size ?? cursorEdge;
   useEffect(() => {
     const source = prefs.png;
-    const bytes = cursorPngBytes(source);
-    if (!bytes) return;
-    const dimensions = pngDimensions(bytes);
-    if (dimensions && Math.max(dimensions.width, dimensions.height) === nativeSize) {
-      setNativePng({ source, data: source });
-      return;
-    }
+    if (!pngBytes) return;
     let active = true;
-    void makeCursorPng(new Blob([bytes], { type: "image/png" }), nativeSize).then((data) => {
-      if (active) setNativePng({ source, data });
+    void nativeCursorCss(source, pngBytes, nativeSize).then((css) => {
+      if (active) setNativePng({ source, css });
     }).catch(() => {});
     return () => { active = false; };
-  }, [prefs.png, nativeSize]);
+  }, [prefs.png, pngBytes, nativeSize]);
 
   function setPreference(name: "share" | "cursors" | "effects", value: boolean) {
     if (name === "effects") receivesEffects.current = value;
@@ -379,15 +374,13 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   }
 
   useEffect(() => {
-    if (!code || !prefs.share || !prefs.png || !sharingReady) return;
-    const bytes = cursorPngBytes(prefs.png);
-    if (!bytes) return;
+    if (!code || !prefs.share || !pngBytes || !sharingReady) return;
     let active = true;
     uploads.current = uploads.current.then(async () => {
       if (!active) return;
       const response = await fetch(cursorImagePath(code), {
-        method: "PUT", headers: { "X-Projection-Session": getToken(), "Content-Type": "image/png" }, body: bytes,
-        signal: AbortSignal.timeout(6000),
+        method: "PUT", headers: { "X-Projection-Session": getToken(), "Content-Type": "image/png" }, body: pngBytes,
+        signal: AbortSignal.timeout(12000),
       });
       if (!response.ok) throw new Error();
       const { image } = await response.json() as { image: string };
@@ -398,7 +391,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       }
     }).catch(() => { if (active) onError("Le PNG du curseur n’a pas pu être partagé."); });
     return () => { active = false; };
-  }, [code, prefs.share, prefs.png, sharingReady, getToken, onError]);
+  }, [code, prefs.share, pngBytes, sharingReady, getToken, onError]);
 
   useEffect(() => {
     if (!code || !prefsLoaded || !prefs.share) return;
@@ -755,7 +748,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
       onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
-      style={prefs.png && nativePng?.source === prefs.png ? { cursor: `url("${nativePng.data}") 0 0, auto` } : undefined}
+      style={prefs.png && nativePng?.source === prefs.png ? { cursor: nativePng.css } : undefined}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
