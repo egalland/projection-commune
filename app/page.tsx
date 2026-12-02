@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
-  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus,
+  ArrowUp, ArrowDown, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
+  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus, Puzzle,
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -817,6 +817,8 @@ export default function Page() {
             <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
               open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
                 <span className="rail-count">{playlistEntries.length}</span>
+                <a className="icon-btn" href="/extension-projection-commune.zip" download
+                  title="Télécharger l’extension YouTube" aria-label="Télécharger l’extension YouTube"><Puzzle size={17}/></a>
                 <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
                   onClick={focusVideoLink}><Plus size={19}/></button>
               </>}>
@@ -827,7 +829,16 @@ export default function Page() {
                     <Thumb clip={clip}/><ClipTitle clip={clip} current={active}/>
                     <div className="clip-actions">
                       <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>
-                      {canControl && <><button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" disabled={active} onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button><button className="icon-btn" title="Placer en tête" aria-label="Placer en tête" disabled={index === 0} onClick={() => void send({ action: "move", key: clip.key })}><ArrowUpToLine size={15}/></button><button className="icon-btn" title="Retirer de la playlist" aria-label="Retirer de la playlist" disabled={active} onClick={() => void send({ action: "remove", key: clip.key })}><Trash2 size={15}/></button></>}
+                      {canControl && <>
+                        <button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" disabled={active}
+                          onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button>
+                        <button className="icon-btn" title="Monter la vidéo" aria-label="Monter la vidéo" disabled={index === 0}
+                          onClick={() => void send({ action: "reorder", key: clip.key, direction: -1 })}><ArrowUp size={15}/></button>
+                        <button className="icon-btn" title="Descendre la vidéo" aria-label="Descendre la vidéo" disabled={index === playlistEntries.length - 1}
+                          onClick={() => void send({ action: "reorder", key: clip.key, direction: 1 })}><ArrowDown size={15}/></button>
+                        <button className="icon-btn" title="Retirer de la playlist" aria-label="Retirer de la playlist"
+                          onClick={() => void send({ action: "remove", key: clip.key })}><Trash2 size={15}/></button>
+                      </>}
                     </div>
                   </li>;
                 })}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo dans la playlist</b></div>}

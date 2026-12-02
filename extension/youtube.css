@@ -1,0 +1,37 @@
+.projection-extension-add {
+  flex: none;
+  margin-inline-start: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #536449;
+  border-radius: 20px;
+  background: #dafa86;
+  color: #17200d;
+  font: 700 13px/1 system-ui, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.projection-extension-add:hover { background: #ebffb1; }
+.projection-extension-add:disabled { opacity: .7; cursor: progress; }
+.projection-extension-add:focus-visible { outline: 2px solid #9fa4ff; outline-offset: 3px; }
+.projection-extension-floating {
+  position: fixed;
+  z-index: 2101;
+  inset: auto 16px 76px auto;
+  box-shadow: 0 5px 22px #0005;
+}
+.projection-extension-status {
+  position: fixed;
+  z-index: 2102;
+  inset: auto 16px 20px auto;
+  max-width: min(390px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid #586747;
+  border-radius: 10px;
+  color: #eff9e1;
+  background: #182215;
+  box-shadow: 0 5px 25px #0007;
+  font: 600 13px/1.45 system-ui, sans-serif;
+}
+.projection-extension-status[data-error] { border-color: #9c6577; background: #331e28; color: #ffd8e4; }

@@ -1,0 +1,121 @@
+const site = "https://projection-commune.emmanuel-galland117.chatgpt.site";
+const storageKey = "projection-room";
+const codePattern = /^[a-f0-9]{12}$/;
+const videoPattern = /^[A-Za-z0-9_-]{11}$/;
+const clipPattern = /^[A-Za-z0-9_-]{1,80}$/;
+const youtubeOrigins = ["https://www.youtube.com", "https://m.youtube.com"];
+
+function roomCode(value) {
+  const input = typeof value === "string" ? value.trim() : "";
+  if (codePattern.test(input.toLowerCase())) return input.toLowerCase();
+  try {
+    const url = new URL(input);
+    const code = url.searchParams.get("salon")?.toLowerCase();
+    if (url.origin === site && codePattern.test(code ?? "")) return code;
+  } catch { /* The field also accepts the room code by itself. */ }
+  throw new Error("Colle le lien du salon ou son code à 12 caractères.");
+}
+
+function videoFromUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!youtubeOrigins.includes(url.origin)) return null;
+    const [, type, segment] = url.pathname.split("/");
+    const id = type === "watch" ? url.searchParams.get("v") : ["shorts", "live"].includes(type) ? segment : null;
+    return videoPattern.test(id ?? "") ? id : null;
+  } catch { return null; }
+}
+
+class RoomRequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(connection, body) {
+  const res = await fetch(`${site}/api/rooms/${connection.code}`, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Projection-Session": connection.token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+    signal: AbortSignal.timeout(9000),
+  });
+  const reply = await res.json().catch(() => null);
+  if (!res.ok) throw new RoomRequestError(res.status, reply?.error || "Le salon est momentanément inaccessible.");
+  if (!reply?.state || reply.code !== connection.code) throw new Error("Réponse du salon invalide.");
+  return reply;
+}
+
+async function withRoom(connection, body) {
+  try {
+    return await request(connection, body);
+  } catch (error) {
+    if (error.status !== 403 || error.message !== "Rejoins le salon pour continuer.") throw error;
+    const joined = await request(connection, { action: "join", name: connection.name });
+    return body ? request(connection, body) : joined;
+  }
+}
+
+function playlistView(snapshot, connection) {
+  const { current, queue } = snapshot.state;
+  const playlist = snapshot.state.playlist ?? (current ? [current, ...queue] : queue);
+  return {
+    code: snapshot.code, version: snapshot.version, title: snapshot.state.title, name: connection.name,
+    url: `${site}/?salon=${snapshot.code}`,
+    canEdit: snapshot.canControl, currentKey: current?.key,
+    entries: playlist.map(({ key, title, id }) => ({ key, title, id })),
+  };
+}
+
+async function addToPlaylist(connection, id) {
+  if (!videoPattern.test(id ?? "")) throw new Error("Ouvre une vidéo YouTube pour l’ajouter.");
+  const room = await withRoom(connection, { action: "playlist-add", url: id });
+  return playlistView(room, connection);
+}
+
+async function handleMessage(message, sender) {
+  const action = message?.action;
+  const fromPopup = sender.url === chrome.runtime.getURL("popup.html");
+  const fromYoutube = youtubeOrigins.includes(sender.origin) ||
+    (typeof sender.url === "string" && youtubeOrigins.some((origin) => sender.url.startsWith(origin + "/")));
+  if (!fromPopup && (action !== "add-from-youtube" || !fromYoutube)) {
+    throw new Error("Commande de l’extension invalide.");
+  }
+  const { [storageKey]: stored } = await chrome.storage.local.get(storageKey);
+  const connection = codePattern.test(stored?.code ?? "") && /^[a-f0-9]{32}$/.test(stored?.token ?? "") ? stored : null;
+  if (action === "link") {
+    const next = {
+      code: roomCode(message.room),
+      name: (typeof message.name === "string" ? message.name.trim().slice(0, 28) : "") || "Extension YouTube",
+      token: connection?.token ?? crypto.randomUUID().replaceAll("-", ""),
+    };
+    const room = await request(next, { action: "join", name: next.name });
+    await chrome.storage.local.set({ [storageKey]: next });
+    if (connection && connection.code !== next.code) {
+      await request(connection, { action: "leave" }).catch(() => {});
+    }
+    return playlistView(room, next);
+  }
+  if (action === "status") return connection ? playlistView(await withRoom(connection), connection) : null;
+  if (!connection) throw new Error("Ouvre l’extension et associe-la à un salon.");
+  if (action === "add-from-youtube") return addToPlaylist(connection, message.video);
+  if (action === "add-current") {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return addToPlaylist(connection, videoFromUrl(tab?.url));
+  }
+  if ((action === "remove" || action === "reorder") && clipPattern.test(message.key ?? "")) {
+    if (action === "reorder" && message.direction !== -1 && message.direction !== 1) throw new Error("Déplacement invalide.");
+    return playlistView(await withRoom(connection, { action, key: message.key, direction: message.direction }), connection);
+  }
+  throw new Error("Commande de l’extension invalide.");
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.id !== chrome.runtime.id) return;
+  void handleMessage(message, sender).then(
+    (room) => respond({ ok: true, room }),
+    (error) => respond({ ok: false, error: error.message || "Impossible de joindre Projection commune." }),
+  );
+  return true;
+});

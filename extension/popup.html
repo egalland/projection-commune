@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Projection commune</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <span class="brand-icon" aria-hidden="true">▶</span>
+    <div><h1>Projection commune</h1><p id="room-name">Aucun salon associé</p></div>
+    <button id="settings" class="quiet" type="button" aria-controls="connection" aria-expanded="true" hidden>Salon</button>
+  </header>
+  <main>
+    <form id="connection">
+      <label>Lien ou code du salon
+        <input id="room-code" type="text" autocomplete="off" spellcheck="false" placeholder="Colle le lien d’invitation" required>
+      </label>
+      <label>Pseudo dans le salon
+        <input id="nickname" type="text" autocomplete="off" maxlength="28" placeholder="Extension YouTube">
+      </label>
+      <button class="primary" type="submit">Associer le salon</button>
+    </form>
+    <section id="playlist-tools" hidden aria-labelledby="playlist-heading">
+      <div class="playlist-header">
+        <h2 id="playlist-heading">Playlist</h2>
+        <a id="open-room" target="_blank" rel="noopener">Ouvrir le salon</a>
+      </div>
+      <button id="add-current" class="primary" type="button">Ajouter la vidéo YouTube ouverte</button>
+      <p id="empty" hidden>La playlist est vide.</p>
+      <ol id="playlist" aria-label="Playlist du salon"></ol>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

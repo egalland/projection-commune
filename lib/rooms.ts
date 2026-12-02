@@ -184,7 +184,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   clip?: Clip, direct?: Clip[], titles?: Map<string, string>) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
   const canControl = host || state.control === "all" || Boolean(state.current?.file || state.current?.direct);
-  const requiresControl = ["playback", "rate", "next", "take", "move", "remove", "end"].includes(String(input.action));
+  const requiresControl = ["playback", "rate", "next", "take", "move", "reorder", "remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const index = state.queue.findIndex((entry) => entry.key === input.key);
   const playlistIndex = state.playlist.findIndex((entry) => entry.key === input.key);
@@ -204,6 +204,13 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       state.queue.unshift(...fresh);
       break;
     }
+    case "playlist-add":
+      if (!clip) return false;
+      if (state.playlist.some((entry) => !entry.file && !entry.direct && entry.id === clip.id)) return false;
+      if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+      rememberClips([clip]);
+      state.queue.push(clip);
+      break;
     case "add-file":
     case "add":
       if (!clip) break;
@@ -317,10 +324,27 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       loadClip(state, state.playlist[playlistIndex], now, true);
       break;
     case "remove":
-      if (playlistIndex < 0 || state.current?.key === input.key) return false;
+      if (playlistIndex < 0) return false;
       state.playlist.splice(playlistIndex, 1);
       if (index >= 0) state.queue.splice(index, 1);
+      if (state.current?.key === input.key) {
+        const next = state.playlist[playlistIndex];
+        state.queue = state.queue.filter((entry) => entry.key !== next?.key);
+        loadClip(state, next ?? null, now, state.playback.playing);
+      }
       break;
+    case "reorder": {
+      if (input.direction !== -1 && input.direction !== 1) throw new RequestError(400, "Déplacement invalide.");
+      if (playlistIndex < 0) return false;
+      const destination = playlistIndex + input.direction;
+      if (destination < 0 || destination >= state.playlist.length) return false;
+      const [moved] = state.playlist.splice(playlistIndex, 1);
+      state.playlist.splice(destination, 0, moved);
+      const rank = new Map(state.playlist.map((entry, order) => [entry.key, order]));
+      const last = state.playlist.length;
+      state.queue.sort((left, right) => (rank.get(left.key) ?? last) - (rank.get(right.key) ?? last));
+      break;
+    }
     case "move":
       if (playlistIndex <= 0) return false;
       state.playlist.unshift(state.playlist.splice(playlistIndex, 1)[0]);
@@ -397,7 +421,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
-  const clip = input.action === "add" ? await clipFor(input.url, own.name)
+  const clip = input.action === "add" || input.action === "playlist-add" ? await clipFor(input.url, own.name)
     : input.action === "add-file" && file && !Array.isArray(file) ? { ...file, by: own.name } : undefined;
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
   const direct = input.action === "add-direct" && Array.isArray(file)

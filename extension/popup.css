@@ -1,0 +1,74 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.35 system-ui, sans-serif;
+  color: #ecedf8;
+  background: #141622;
+  --accent: #dafa86;
+  --muted: #afb3ca;
+  --border: #343850;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { width: 380px; margin: 0; }
+.masthead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 16px;
+  background: #202338;
+  border-bottom: 1px solid var(--border);
+}
+.brand-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #1c2611;
+  background: var(--accent);
+}
+h1, h2, p { margin: 0; }
+h1 { font-size: 15px; }
+h2 { font-size: 14px; }
+#room-name { margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+main { padding: 12px 16px; }
+form { display: grid; gap: 11px; }
+form label { display: grid; gap: 4px; }
+button, input { font: inherit; }
+input, button {
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #25283b;
+  color: inherit;
+}
+button { cursor: pointer; }
+button:hover:enabled { border-color: #8d94c3; }
+button:disabled { cursor: default; opacity: .4; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.primary { background: var(--accent); color: #17220d; border-color: var(--accent); font-weight: 750; }
+.quiet { padding: 5px 8px; }
+#playlist-tools { margin-top: 5px; }
+.playlist-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; }
+a { color: var(--accent); }
+#add-current { width: 100%; }
+#empty { padding: 16px 0 4px; color: var(--muted); }
+#playlist { margin: 8px 0 0; padding: 0; max-height: 340px; overflow-y: auto; list-style: none; }
+#playlist li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px;
+  border-top: 1px solid var(--border);
+}
+#playlist li[aria-current] { border-radius: 5px; background: #323c2c; box-shadow: inset 2px 0 var(--accent); }
+.clip-title { overflow-wrap: anywhere; }
+.clip-title small { display: block; color: var(--accent); }
+.row-actions { display: flex; gap: 3px; }
+.row-actions button { min-width: 29px; padding: 4px 5px; }
+#status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }
+#status[data-error] { color: #ffb4c8; }
