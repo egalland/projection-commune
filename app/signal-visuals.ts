@@ -1,5 +1,23 @@
 import type { EffectKind } from "@/lib/room-signals";
 
+export const effectIntensity = {
+  low: { label: "Discrète", count: .55, size: .82, glow: 4 },
+  normal: { label: "Normale", count: 1, size: 1, glow: 9 },
+  high: { label: "Forte", count: 1.5, size: 1.18, glow: 16 },
+};
+
+export const effectRange = {
+  low: { label: "Courte", scale: .66 },
+  normal: { label: "Normale", scale: 1 },
+  high: { label: "Large", scale: 1.45 },
+};
+
+export type EffectLevel = keyof typeof effectIntensity;
+
+export function readEffectLevel(value: unknown): EffectLevel {
+  return value === "low" || value === "high" ? value : "normal";
+}
+
 export const effectVisuals: Record<EffectKind, { size: number; reach: number; duration: number }> = {
   spark: { size: 31, reach: 94, duration: 1480 },
   hearts: { size: 34, reach: 88, duration: 1600 },

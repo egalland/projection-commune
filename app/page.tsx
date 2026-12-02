@@ -15,7 +15,7 @@ import { mediaRequest, uploadFilm } from "./file-upload";
 import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
-import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
+import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubePointerSurface } from "./room-surface";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -599,6 +599,10 @@ export default function Page() {
     if (active) updatePlayback(Math.min(duration || 43200, Math.max(0, roomClock(active) + by)));
   }
 
+  function togglePlayback() {
+    updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing);
+  }
+
   function focusVideoLink() {
     if (cinema.active) {
       setCinemaAdd(true);
@@ -678,6 +682,10 @@ export default function Page() {
                     onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
+                  {embeddedControls && !playerError && <RoomYoutubePointerSurface onClick={canControl ? () => {
+                    if (blocked && playing) player.current?.command({ playing: true });
+                    else togglePlayback();
+                  } : undefined}/>}
                   {blocked && playing && !playerError && <button className="button primary enable" onClick={() => {
                     if (current.file || current.direct) player.current?.activateSound?.();
                     else player.current?.command({ playing: true });
@@ -706,7 +714,7 @@ export default function Page() {
                 onClick={() => setCinemaControls(true)}>Réafficher l’interface</button>}
               <div className="playback-dock" ref={dock} data-dock-awake={dockAwake || undefined}>
               <div className="player-tools" data-signal-zone="player">
-                <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
+                <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={togglePlayback}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
                 <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
                 <button className="icon-btn skip-ten" type="button" title="Avancer de 10 secondes" aria-label="Avancer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(10)}><RotateCw size={17}/> <small>10</small></button>
                 <button className="icon-btn next-control" type="button" title={upcoming ? `Vidéo suivante · ${upcoming.title}` : "Vidéo suivante"} aria-label="Vidéo suivante" disabled={!upcoming || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
