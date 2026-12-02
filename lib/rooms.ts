@@ -2,7 +2,7 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, fileRates, needsYoutubeTitle, positionAt, reactions, videoId, videoLink,
+import { availableRates, fileRates, needsYoutubeTitle, playlistLimit, positionAt, reactions, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot } from "./projection";
 
 export class RequestError extends Error {
@@ -70,7 +70,14 @@ function parseState(raw: string): Salon {
   state.rates ??= [1];
   state.preferredRate ??= 1;
   const now = Date.now();
-  state.queue = state.queue.filter((clip) => !clip.file || clip.file.expiresAt > now);
+  const available = (clip: Clip) => !clip.file || clip.file.expiresAt > now;
+  state.queue = state.queue.filter(available);
+  const existing = new Map<string, Clip>();
+  const past = state.playlist ?? state.history.slice().reverse();
+  for (const clip of past) if (available(clip)) existing.set(clip.key, clip);
+  if (state.current && available(state.current)) existing.set(state.current.key, state.current);
+  for (const clip of state.queue) existing.set(clip.key, clip);
+  state.playlist = [...existing.values()];
   return state;
 }
 
@@ -90,11 +97,12 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
     listed: room.listed === true,
-    voted: state.queue.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
+    voted: state.playlist.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
     state: {
       ...state,
       current: state.current && stripVotes(state.current),
       queue: state.queue.map(stripVotes),
+      playlist: state.playlist.map(stripVotes),
       history: state.history.map(stripVotes),
       reactions: state.reactions.filter((reaction) => reaction.at > now - 8500),
     },
@@ -110,7 +118,7 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
   const code = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const state: Salon = {
     title, current: null, playback: { position: 0, playing: false, changed: now, rate: 1 },
-    queue: [], history: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
+    queue: [], playlist: [], history: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
   };
   const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now, activeAt: now, listed: input.listed === true };
   await db.batch([
@@ -161,12 +169,11 @@ function newClip(id: string, name: string): Clip {
   return { id, key: crypto.randomUUID(), title: youtubeFallbackTitle(id), start: 0, by: name, votes: [] };
 }
 
-function youtubeClips(state: Salon) {
-  return state.current ? [state.current, ...state.queue] : state.queue;
-}
-
 function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
-  if (state.current) state.history = [state.current, ...state.history].slice(0, 24);
+  if (state.current) {
+    const previous = state.current;
+    state.history = [previous, ...state.history.filter((entry) => entry.key !== previous.key)].slice(0, 24);
+  }
   state.current = clip;
   state.rates = clip?.file || clip?.direct ? fileRates : [1];
   const rate = state.rates.includes(state.preferredRate) ? state.preferredRate : 1;
@@ -180,13 +187,19 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const requiresControl = ["playback", "rate", "next", "take", "move", "remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const index = state.queue.findIndex((entry) => entry.key === input.key);
+  const playlistIndex = state.playlist.findIndex((entry) => entry.key === input.key);
+  function rememberClips(clips: Clip[]) {
+    if (state.playlist.length + clips.length > playlistLimit) throw new RequestError(409, "La playlist est pleine.");
+    state.playlist.push(...clips);
+  }
   switch (input.action) {
     case "add-direct": {
       if (!direct?.length) throw new RequestError(400, "Aucun fichier sélectionné.");
-      const alreadyAdded = new Set([state.current, ...state.queue, ...state.history].map((entry) => entry?.key));
+      const alreadyAdded = new Set([state.current, ...state.playlist, ...state.history].map((entry) => entry?.key));
       const fresh = direct.filter((entry) => !alreadyAdded.has(entry.key));
       if (!fresh.length) return false;
       if (state.queue.length + fresh.length - 1 > 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+      rememberClips(fresh);
       loadClip(state, fresh.shift()!, now, false);
       state.queue.unshift(...fresh);
       break;
@@ -194,7 +207,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "add-file":
     case "add":
       if (!clip) break;
-      if (clip.file && [state.current, ...state.queue, ...state.history].some((entry) => entry?.key === clip.key)) return false;
+      if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
+      rememberClips([clip]);
       if ((!state.current || (state.current.file && state.current.file.expiresAt <= now)) && (canControl || clip.file)) {
         loadClip(state, clip, now, false);
       }
@@ -207,6 +221,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       const old = state.history.find((entry) => entry.key === input.key);
       if (!old || (!old.direct && (!old.file || old.file.expiresAt <= now))) throw new RequestError(410, "Ce fichier partagé a expiré.");
       const replay = { ...old, key: crypto.randomUUID().replace(/-/g, ""), votes: [] };
+      rememberClips([replay]);
       if (!state.current || (state.current.file && state.current.file.expiresAt <= now)) loadClip(state, replay, now, false);
       else {
         if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
@@ -219,9 +234,10 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
         || !input.ids.every((id) => typeof id === "string" && videoId.test(id))) {
         throw new RequestError(400, "La playlist n’a pas pu être lue.");
       }
-      const free = 50 - state.queue.length + Number(!state.current && canControl);
+      const free = Math.min(50 - state.queue.length + Number(!state.current && canControl), playlistLimit - state.playlist.length);
       if (!free) throw new RequestError(409, "La file contient déjà 50 vidéos.");
       const clips = input.ids.slice(0, free).map((id: string) => newClip(id, name));
+      rememberClips(clips);
       if (!state.current && canControl) loadClip(state, clips.shift()!, now, false);
       state.queue.push(...clips);
       break;
@@ -229,7 +245,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "playlist-titles": {
       if (!titles?.size) return false;
       let updated = false;
-      for (const entry of youtubeClips(state)) {
+      for (const entry of state.playlist) {
         const title = titles.get(entry.id);
         if (title && needsYoutubeTitle(entry)) {
           entry.title = title;
@@ -292,21 +308,25 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       loadClip(state, state.queue.shift() || null, now, true);
       break;
     case "take":
-      if (index < 0) return false;
-      loadClip(state, state.queue.splice(index, 1)[0], now, true);
+      if (playlistIndex < 0 || state.current?.key === input.key) return false;
+      if (index >= 0) state.queue.splice(index, 1);
+      loadClip(state, state.playlist[playlistIndex], now, true);
       break;
     case "remove":
-      if (index < 0) return false;
-      state.queue.splice(index, 1);
+      if (playlistIndex < 0 || state.current?.key === input.key) return false;
+      state.playlist.splice(playlistIndex, 1);
+      if (index >= 0) state.queue.splice(index, 1);
       break;
     case "move":
-      if (index <= 0) return false;
-      state.queue.unshift(state.queue.splice(index, 1)[0]);
+      if (playlistIndex <= 0) return false;
+      state.playlist.unshift(state.playlist.splice(playlistIndex, 1)[0]);
+      if (index > 0) state.queue.unshift(state.queue.splice(index, 1)[0]);
       break;
     case "vote": {
-      if (index < 0) return false;
-      const votes = state.queue[index].votes;
-      if (votes.includes(token)) state.queue[index].votes = votes.filter((vote) => vote !== token);
+      if (playlistIndex < 0) return false;
+      const clip = state.playlist[playlistIndex];
+      const votes = clip.votes;
+      if (votes.includes(token)) clip.votes = votes.filter((vote) => vote !== token);
       else if (votes.length < 50) votes.push(token);
       break;
     }
@@ -384,7 +404,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     if (!Array.isArray(requested) || !requested.length || requested.length > youtubeTitleBatch) {
       throw new RequestError(400, "Titres demandés invalides.");
     }
-    const candidates = new Set(youtubeClips(parseState(room.state)).filter(needsYoutubeTitle).map((entry) => entry.id));
+    const candidates = new Set(parseState(room.state).playlist.filter(needsYoutubeTitle).map((entry) => entry.id));
     const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && candidates.has(id)))];
     titles = new Map(await Promise.all(ids.map(async (id) => [id, await getYoutubeTitle(id)] as const)));
   }

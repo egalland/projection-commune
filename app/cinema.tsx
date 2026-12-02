@@ -107,7 +107,7 @@ export function CinemaPanel({ name, title, icon, actions, active, open, onClose,
 }) {
   const card = useRef<HTMLElement>(null);
   const drag = useRef<{ pointer: number; offset: Point } | null>(null);
-  const initial = name === "chat" ? { x: 0.02, y: 0.2 } : { x: 0.98, y: 0.2 };
+  const initial = { x: 1, y: name === "queue" ? 0 : 1 };
   const [position, setPosition] = useState<Point>(initial);
   const [moving, setMoving] = useState(false);
 

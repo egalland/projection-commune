@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { needsYoutubeTitle, playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink,
+import { needsYoutubeTitle, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
@@ -15,7 +15,7 @@ import { mediaRequest, uploadFilm } from "./file-upload";
 import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
-import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubeCursor } from "./room-surface";
+import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -139,10 +139,12 @@ export default function Page() {
   const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
   const duration = reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
+  const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
   const history = state?.history ?? [];
   const messages = state?.messages ?? [];
   const canControl = room?.canControl ?? false;
   const playing = state?.playback.playing ?? false;
+  const playlistFree = Math.min(50 - queue.length + Number(!current && canControl), playlistLimit - playlistEntries.length);
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
 
   useEffect(() => {
@@ -152,7 +154,7 @@ export default function Page() {
     const lookup = titleLookup.current;
     if (lookup.inFlight) return;
     const now = Date.now();
-    const clips = state.current ? [state.current, ...state.queue] : state.queue;
+    const clips = state.playlist ?? (state.current ? [state.current, ...state.queue] : state.queue);
     const ids = [...new Set(clips.filter(needsYoutubeTitle).map((clip) => clip.id))]
       .filter((id) => now - (lookup.attempts.get(id) ?? -Infinity) >= 90000)
       .slice(0, youtubeTitleBatch);
@@ -466,9 +468,9 @@ export default function Page() {
 
   async function importPlaylist() {
     if (!playlistIds?.length || busy) return;
-    const count = Math.min(playlistIds.length, 50 - queue.length + Number(!current && canControl));
-    if (!count) {
-      setDialogError("La file contient déjà 50 vidéos.");
+    const count = Math.min(playlistIds.length, playlistFree);
+    if (count <= 0) {
+      setDialogError("La playlist est pleine.");
       return;
     }
     setBusy(true);
@@ -754,7 +756,6 @@ export default function Page() {
                   </select>
                 </label>}
                 <RoomEffectButton video/>
-                {embeddedControls && <RoomYoutubeCursor/>}
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
                   {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
@@ -791,7 +792,26 @@ export default function Page() {
             </form>
           </div>
 
-          <aside className="side" aria-label="Discussion et playlist">
+          <aside className="side" aria-label="Playlist et discussion">
+            <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
+              open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
+                <span className="rail-count">{playlistEntries.length}</span>
+                <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
+                  onClick={focusVideoLink}><Plus size={19}/></button>
+              </>}>
+              <div className="panel-content">
+                {playlistEntries.length ? <ol className="clip-list">{playlistEntries.map((clip, index) => {
+                  const active = clip.key === current?.key;
+                  return <li className={active ? "queue-clip queue-current" : "queue-clip"} aria-current={active || undefined} key={clip.key}>
+                    <Thumb clip={clip}/><ClipTitle clip={clip} current={active}/>
+                    <div className="clip-actions">
+                      <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>
+                      {canControl && <><button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" disabled={active} onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button><button className="icon-btn" title="Placer en tête" aria-label="Placer en tête" disabled={index === 0} onClick={() => void send({ action: "move", key: clip.key })}><ArrowUpToLine size={15}/></button><button className="icon-btn" title="Retirer de la playlist" aria-label="Retirer de la playlist" disabled={active} onClick={() => void send({ action: "remove", key: clip.key })}><Trash2 size={15}/></button></>}
+                    </div>
+                  </li>;
+                })}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo dans la playlist</b></div>}
+              </div>
+            </CinemaPanel>
             <CinemaPanel name="chat" title="Discussion" icon={<MessageCircle size={18}/>} active={cinema.active}
               open={cinemaChat} onClose={() => setCinemaChat(false)}
               actions={room && <span className="rail-status">{room.people.length} en ligne</span>}>
@@ -816,24 +836,6 @@ export default function Page() {
                     <button type="submit" className="button primary" disabled={sending || !chat.trim()} title="Envoyer" aria-label="Envoyer"><Send size={17}/></button>
                   </div>
                 </form> : <button className="button secondary panel-call" onClick={() => openDialog("create")}><Plus size={18}/> Créer un salon</button>}
-              </div>
-            </CinemaPanel>
-            <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
-              open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
-                <span className="rail-count">{queue.length}</span>
-                <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
-                  onClick={focusVideoLink}><Plus size={19}/></button>
-              </>}>
-              <div className="panel-content">
-                {current || queue.length ? <ol className="clip-list">
-                {current && <li className="queue-clip queue-current"><Thumb clip={current}/><ClipTitle clip={current} current/></li>}
-                {queue.map((clip, index) => <li className="queue-clip" key={clip.key}>
-                  <Thumb clip={clip}/><ClipTitle clip={clip}/>
-                  <div className="clip-actions">
-                    <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>
-                    {canControl && <><button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button><button className="icon-btn" title="Placer en tête" aria-label="Placer en tête" disabled={index === 0} onClick={() => void send({ action: "move", key: clip.key })}><ArrowUpToLine size={15}/></button><button className="icon-btn" title="Retirer de la file" aria-label="Retirer de la file" onClick={() => void send({ action: "remove", key: clip.key })}><Trash2 size={15}/></button></>}
-                  </div>
-                </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo en attente</b></div>}
               </div>
             </CinemaPanel>
           </aside>
@@ -882,7 +884,7 @@ export default function Page() {
             </form>
             {playlist && <PlaylistPreview key={playlist} id={playlist} onLoad={setPlaylistIds} onError={setDialogError}/>}
             {playlist && !playlistIds && !dialogError && <p role="status">Lecture de la playlist…</p>}
-            {playlistIds && <p role="status">{playlistIds.length} {playlistIds.length === 1 ? "vidéo trouvée" : "vidéos trouvées"}. {Math.min(playlistIds.length, 50 - queue.length + Number(!current && canControl))} peuvent être ajoutées.</p>}
+            {playlistIds && <p role="status">{playlistIds.length} {playlistIds.length === 1 ? "vidéo trouvée" : "vidéos trouvées"}. {Math.min(playlistIds.length, playlistFree)} peuvent être ajoutées.</p>}
             {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
             <button type="button" className="button primary" disabled={!playlistIds?.length || busy} onClick={() => void importPlaylist()}>{busy ? "Import…" : "Ajouter à la file"}</button>
           </> : dialog === "vlc" ? <>

@@ -14,6 +14,7 @@ export type Salon = {
   current: Clip | null;
   playback: Playback;
   queue: Clip[];
+  playlist: Clip[];
   history: Clip[];
   messages: Conversation[];
   reactions: Reaction[];
@@ -35,6 +36,7 @@ export type Snapshot = {
 
 export const videoId = /^[A-Za-z0-9_-]{11}$/;
 export const youtubeTitleBatch = 8;
+export const playlistLimit = 150;
 
 export function youtubeFallbackTitle(id: string) {
   return `Vidéo YouTube · ${id}`;

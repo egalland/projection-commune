@@ -28,8 +28,6 @@ const preferenceContext = createContext<{
   setAppearance(value: CursorAppearance): void;
   openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
   dropAtVideoCenter(): void;
-  trackYoutube: boolean;
-  toggleTrackYoutube(): void;
   armed: Armed | null;
 } | null>(null);
 
@@ -72,14 +70,6 @@ export function RoomVideoEffectTarget() {
     aria-label="Déposer les effets au centre de la vidéo">
     <span><Sparkles size={18}/> Clique où déposer les effets</span>
   </button>;
-}
-
-export function RoomYoutubeCursor() {
-  const value = useContext(preferenceContext);
-  if (!value?.prefs.share) return null;
-  return <button type="button" className="button secondary room-effect-button" data-deposit-control
-    title="Basculer entre le suivi du curseur sur l’image et les commandes YouTube"
-    aria-pressed={value.trackYoutube} onClick={value.toggleTrackYoutube}><Navigation size={16}/> Curseur sur YouTube</button>;
 }
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
@@ -246,7 +236,6 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const loaded = useRef<Armed | null>(null);
   const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
-  const [trackYoutube, setTrackYoutube] = useState(false);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
@@ -300,7 +289,6 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     setPrefs(next);
     localStorage.setItem(preferenceKey, JSON.stringify(next));
     if (name === "share" && !value) {
-      setTrackYoutube(false);
       desiredShare.current = false;
       sharing.current = false;
       dirty.current = false;
@@ -668,13 +656,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
     </div>}
   </div>;
-  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed,
-    trackYoutube, toggleTrackYoutube: () => setTrackYoutube((value) => !value) }}>
+  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
     <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
       onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
-      data-share-video-pointer={prefs.share && trackYoutube || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
