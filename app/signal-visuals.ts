@@ -17,9 +17,15 @@ export const effectVisuals: Record<EffectKind, { size: number; reach: number; du
 
 export function effectParticle(kind: EffectKind, particle: number, layer: number) {
   const { reach } = effectVisuals[kind];
-  const angle = particle * Math.PI / 3 - Math.PI / 3 + layer * .48;
-  const distance = reach * (0.57 + (particle % 4) * .14) + layer * 9;
+  const angle = particle * (Math.PI * (3 - Math.sqrt(5))) + layer * .63;
+  const distance = reach * (.72 + (particle % 7) * .12) + layer * 10;
   return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance };
+}
+
+export function effectParticles(kind: EffectKind) {
+  if (kind === "fireworks" || kind === "confetti") return 24;
+  if (kind === "rings" || kind === "lightning") return 10;
+  return 17;
 }
 
 export const trailSegments = 8;

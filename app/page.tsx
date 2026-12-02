@@ -3,7 +3,7 @@
 import {
   ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus,
-  RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
+  Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
@@ -15,6 +15,7 @@ import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
+import { CinemaPanel, useCinema } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
@@ -67,6 +68,11 @@ export default function Page() {
   const timing = useRef({ latency: Infinity, at: 0 });
   const [online, setOnline] = useState(true);
   const [dialog, setDialog] = useState<DialogName | null>(null);
+  const cinema = useCinema({ dialogOpen: Boolean(dialog) });
+  const [cinemaChat, setCinemaChat] = useState(true);
+  const [cinemaQueue, setCinemaQueue] = useState(true);
+  const [cinemaAdd, setCinemaAdd] = useState(false);
+  const [cinemaControls, setCinemaControls] = useState(true);
   const [pendingCode, setPendingCode] = useState("");
   const [name, setName] = useState("");
   const [roomTitle, setRoomTitle] = useState("");
@@ -549,8 +555,22 @@ export default function Page() {
     if (active) updatePlayback(Math.min(duration || 43200, Math.max(0, roomClock(active) + by)));
   }
 
+  function focusVideoLink() {
+    if (cinema.active) {
+      setCinemaAdd(true);
+      requestAnimationFrame(() => document.getElementById("video-url")?.focus({ preventScroll: true }));
+    } else document.getElementById("video-url")?.focus();
+  }
+
+  function toggleCinema() {
+    setCinemaControls(true);
+    setCinemaAdd(false);
+    void cinema.toggle();
+  }
+
   return (
-    <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}>
+    <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}
+      surfaceRef={cinema.surface} cinema={cinema.active} cinemaControls={cinemaControls}>
       <header className="topbar" data-signal-zone="header">
         <div className="nav shell">
           <a className="brand" href="/" onClick={(event) => { if (room) { event.preventDefault(); setNotice("Utilise Quitter pour revenir à l’accueil."); } }}>
@@ -584,6 +604,17 @@ export default function Page() {
               ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
+
+        {cinema.active && <nav className="cinema-panel-tools" aria-label="Panneaux du plein écran">
+          <button type="button" className="button secondary" aria-pressed={cinemaChat} aria-controls="cinema-chat"
+            title="Afficher ou masquer la discussion" onClick={() => setCinemaChat(!cinemaChat)}><MessageCircle size={17}/> <span>Chat</span></button>
+          <button type="button" className="button secondary" aria-pressed={cinemaQueue} aria-controls="cinema-queue"
+            title="Afficher ou masquer la playlist" onClick={() => setCinemaQueue(!cinemaQueue)}><ListMusic size={17}/> <span>Playlist</span></button>
+          <button type="button" className="button secondary" aria-expanded={cinemaAdd} aria-controls="cinema-add"
+            title="Afficher les outils d’ajout de vidéos" onClick={() => setCinemaAdd(!cinemaAdd)}><Plus size={17}/> <span>Ajouter</span></button>
+          <button type="button" className="button secondary" aria-label="Masquer l’interface" title="Masquer l’interface"
+            onClick={() => setCinemaControls(false)}><EyeOff size={17}/></button>
+        </nav>}
 
         <div className="layout">
           <div className="main-column">
@@ -621,6 +652,7 @@ export default function Page() {
                 {current && <RoomVideoEffectTarget/>}
               </div></div>
 
+              <div className="playback-dock">
               <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={() => updatePlayback(playing ? undefined : (duration && clock >= duration - 0.6 ? 0 : undefined), !playing)}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
                 <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
@@ -632,6 +664,9 @@ export default function Page() {
                   const active = live.current?.state.playback;
                   if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
                 }}><RotateCw size={17}/></button>
+                <button className="icon-btn cinema-toggle" type="button" aria-label={cinema.active ? "Quitter le plein écran" : "Plein écran du salon"}
+                  title={cinema.active ? "Quitter le plein écran" : "Plein écran avec les commandes du salon"}
+                  aria-pressed={cinema.active} onClick={toggleCinema}>{cinema.active ? <Minimize size={20}/> : <Maximize size={20}/>}</button>
               </div>
               {current && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
@@ -685,9 +720,10 @@ export default function Page() {
                   {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
                 </span>}
               </div>}
+              </div>
             </section>
 
-            <form data-signal-zone="video" className="add-video" onSubmit={addVideo}>
+            <form id="cinema-add" data-signal-zone="video" className="add-video" onSubmit={addVideo} data-cinema-add-open={cinemaAdd || undefined}>
               <label className="sr-only" htmlFor="video-url">Lien YouTube</label>
               <div className="add-row">
                 <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube" maxLength={1024} required/>
@@ -716,11 +752,9 @@ export default function Page() {
           </div>
 
           <aside className="side" aria-label="Discussion et playlist">
-            <section className="panel-card chat-card" data-signal-zone="chat" aria-labelledby="discussion-heading">
-              <header className="rail-heading">
-                <div><MessageCircle size={18}/><h2 id="discussion-heading">Discussion</h2></div>
-                {room && <span className="rail-status">{room.people.length} en ligne</span>}
-              </header>
+            <CinemaPanel name="chat" title="Discussion" icon={<MessageCircle size={18}/>} active={cinema.active}
+              open={cinemaChat} onClose={() => setCinemaChat(false)}
+              actions={room && <span className="rail-status">{room.people.length} en ligne</span>}>
               <div className="panel-content">
                 {messages.length ? <div ref={chatList} className="message-list" role="log" aria-label="Messages du salon"
                   onScroll={(event) => {
@@ -743,13 +777,13 @@ export default function Page() {
                   </div>
                 </form> : <button className="button secondary panel-call" onClick={() => openDialog("create")}><Plus size={18}/> Créer un salon</button>}
               </div>
-            </section>
-            <section className="panel-card playlist-card" data-signal-zone="queue" aria-labelledby="playlist-heading">
-              <header className="rail-heading">
-                <div><ListMusic size={19}/><h2 id="playlist-heading">Playlist</h2><span className="rail-count">{queue.length}</span></div>
+            </CinemaPanel>
+            <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
+              open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
+                <span className="rail-count">{queue.length}</span>
                 <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
-                  onClick={() => document.getElementById("video-url")?.focus()}><Plus size={19}/></button>
-              </header>
+                  onClick={focusVideoLink}><Plus size={19}/></button>
+              </>}>
               <div className="panel-content">
                 {queue.length ? <ol className="clip-list">{queue.map((clip, index) => <li className="queue-clip" key={clip.key}>
                   <Thumb clip={clip}/><div className="clip-copy"><b>{clip.title}</b><small>{clip.by}</small></div>
@@ -759,10 +793,15 @@ export default function Page() {
                   </div>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo en attente</b></div>}
               </div>
-            </section>
+            </CinemaPanel>
           </aside>
         </div>
       </main>
+
+      {cinema.active && !cinemaControls && <div className="cinema-recovery" data-deposit-control>
+        <button type="button" className="button secondary" onClick={() => setCinemaControls(true)}><Eye size={17}/> Interface</button>
+        <button type="button" className="button secondary" aria-label="Quitter le plein écran" onClick={toggleCinema}><Minimize size={18}/></button>
+      </div>}
 
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 

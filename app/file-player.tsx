@@ -1,12 +1,13 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { mediaPath } from "@/lib/film-format";
 import { positionAt, type Clip, type Playback } from "@/lib/projection";
 import type { PlayerHandle, PlayerReading } from "./player";
 import { mediaRequest } from "./file-upload";
 import { companionPost, connectDirect } from "./direct-connection";
 import { startDirectBuffer } from "./direct-buffer";
+import { readDirectCaptions, replaceCaptionCues } from "./direct-captions";
 
 type Props = {
   code: string; id: string; title: string; playback: Playback; offset: number; volume: number;
@@ -30,7 +31,9 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
   const [url, setUrl] = useState("");
   const [vlcHost, setVlcHost] = useState(false);
   const [directLink, setDirectLink] = useState<ReturnType<typeof connectDirect> | null>(null);
-  const [captionUrl, setCaptionUrl] = useState("");
+  const textTrack = useRef<TextTrack | null>(null);
+  const activeText = useRef<number | null>(null);
+  const cachedCaptions = useMemo(() => new Map<number, Promise<ReturnType<typeof readDirectCaptions>>>(), [directLink]);
   const refreshVlc = useRef<(() => Promise<void>) | null>(null);
   const applied = useRef<number | null>(null);
   const attemptedPlay = useRef<number | null>(null);
@@ -197,25 +200,30 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
     return () => { closeBuffer(); URL.revokeObjectURL(objectUrl); };
   }, [directLink, props.directClip?.key, props.audioTrack, bitmap]);
 
-  useEffect(() => {
-    setCaptionUrl("");
-    if (!directLink || props.subtitleTrack === undefined || props.subtitleTrack < 0 || bitmap !== undefined) return;
+  useLayoutEffect(() => {
+    if (textTrack.current) textTrack.current.mode = "disabled";
+    activeText.current = null;
+    const selected = props.subtitleTrack;
+    if (!directLink || selected === undefined || selected < 0 || bitmap !== undefined) return;
     let active = true;
-    let objectUrl: string | undefined;
-    void directLink.subtitle(props.subtitleTrack).then((content) => {
-      if (!active) return;
-      const header = new TextDecoder().decode(content.slice(0, 7));
-      if (!header.startsWith("WEBVTT")) throw new Error("Ce sous-titre n’a pas pu être lu.");
-      objectUrl = URL.createObjectURL(new Blob([content], { type: "text/vtt;charset=utf-8" }));
-      setCaptionUrl(objectUrl);
+    if (!cachedCaptions.has(selected)) {
+      cachedCaptions.set(selected, directLink.subtitle(selected).then(readDirectCaptions).catch((error: unknown) => {
+        cachedCaptions.delete(selected);
+        throw error;
+      }));
+    }
+    void cachedCaptions.get(selected)?.then((captions) => {
+      const node = video.current;
+      if (!active || !node) return;
+      const target = textTrack.current ?? node.addTextTrack("subtitles", "Sous-titres du salon", "und");
+      textTrack.current = target;
+      replaceCaptionCues(target, captions);
+      activeText.current = selected;
     }).catch((error: unknown) => {
       if (active) latest.current.onVlcError?.(error instanceof Error ? error.message : "Sous-titre indisponible.");
     });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [directLink, props.subtitleTrack, bitmap]);
+    return () => { active = false; };
+  }, [directLink, props.subtitleTrack, bitmap, cachedCaptions]);
 
   useEffect(() => { void refreshVlc.current?.(); }, [props.playback.changed, props.audioTrack, props.subtitleTrack, props.browserSound]);
 
@@ -224,10 +232,18 @@ export const FilePlayer = forwardRef<PlayerHandle, Props>(function FilePlayer(pr
 
   return <video ref={video} className="file-player" aria-label={props.title} src={url || undefined} playsInline preload="metadata"
     muted={vlcHost && !props.browserSound}
-    onLoadedMetadata={() => sync(true)} onCanPlay={() => sync()}
-    onEnded={(event) => latest.current.onEnded(event.currentTarget.duration)}
-    onError={() => { if (url) latest.current.onError("Le fichier est indisponible ou son encodage ne peut pas être lu par ce navigateur."); }}>
-    {captionUrl && <track key={captionUrl} kind="subtitles" label="Sous-titres" srcLang="und" src={captionUrl}
-      ref={(node) => { if (node) node.track.mode = "showing"; }}/>}
-  </video>;
+    onLoadedMetadata={() => {
+      if (textTrack.current && activeText.current !== null) textTrack.current.mode = "showing";
+      sync(true);
+    }} onCanPlay={() => sync()}
+    onEnded={(event) => {
+      if (url && event.currentTarget.currentSrc === new URL(url, location.href).href && event.currentTarget.ended) {
+        latest.current.onEnded(event.currentTarget.duration);
+      }
+    }}
+    onError={(event) => {
+      if (url && event.currentTarget.currentSrc === new URL(url, location.href).href && event.currentTarget.error) {
+        latest.current.onError("Le fichier est indisponible ou son encodage ne peut pas être lu par ce navigateur.");
+      }
+    }}/>;
 });

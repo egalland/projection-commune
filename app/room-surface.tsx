@@ -2,7 +2,7 @@
 
 import { Diamond, Flower2, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
 import {
-  createContext, useContext, useEffect, useLayoutEffect, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
@@ -10,7 +10,7 @@ import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effec
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
 
-import { cursorFollowDuration, effectParticle, effectVisuals, trailDuration, trailSegment, trailSegments } from "./signal-visuals";
+import { cursorFollowDuration, effectParticle, effectParticles, effectVisuals, trailDuration, trailSegment, trailSegments } from "./signal-visuals";
 
 const sampleInterval = 100;
 const cursorFeedInterval = 145;
@@ -58,7 +58,7 @@ export function RoomEffectButton({ video = false }: { video?: boolean }) {
   const value = useContext(preferenceContext);
   if (!value) return null;
   return <button className="button secondary room-effect-button" type="button" aria-haspopup="dialog"
-    onClick={(event) => value.openEffects(event, video)}>
+    data-deposit-control onClick={(event) => value.openEffects(event, video)}>
     <Sparkles size={16}/> {video ? "Effets sur la vidéo" : "Effets"}
   </button>;
 }
@@ -174,7 +174,12 @@ function Marker({ root, point, children, className, trailColor }: {
     if (target) observer.observe(target);
     const onScroll = () => position(false);
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => { observer.disconnect(); window.removeEventListener("scroll", onScroll); };
+    window.addEventListener("projection-layout", onScroll);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("projection-layout", onScroll);
+    };
   }, [root, point.zone]);
 
   return <>
@@ -190,8 +195,9 @@ function VisualEffect({ effect }: { effect: EffectOnScreen }) {
     const { icon, color } = roomEffects[kind];
     const { size, duration } = effectVisuals[kind];
     return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind}
-      style={{ "--effect-size": `${size}px`, "--effect-color": color, "--effect-duration": `${duration}ms` } as React.CSSProperties}>
-      {Array.from({ length: 6 }, (_, index) => {
+      style={{ "--effect-size": `${size}px`, "--effect-color": color, "--effect-duration": `${duration}ms`,
+        "--burst-age": `${-effect.age}ms` } as React.CSSProperties}>
+      {Array.from({ length: effectParticles(kind) }, (_, index) => {
         const { x, y } = effectParticle(kind, index, slot);
         return <i key={index} style={{
           "--dx": `${x}px`, "--dy": `${y}px`, "--hue": (index * 47 + slot * 37 + 25) % 360,
@@ -202,21 +208,28 @@ function VisualEffect({ effect }: { effect: EffectOnScreen }) {
   })}</>;
 }
 
-export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
+export function RoomSurface({ code, modalOpen, getToken, children, onError, surfaceRef, cinema, cinemaControls }: {
   code?: string;
   modalOpen: boolean;
   getToken(): string;
   children: ReactNode;
   onError(message: string): void;
+  surfaceRef?: RefObject<HTMLDivElement | null>;
+  cinema?: boolean;
+  cinemaControls?: boolean;
 }) {
   const main = useRef<HTMLDivElement>(null);
+  const connectSurface = useCallback((element: HTMLDivElement | null) => {
+    main.current = element;
+    if (surfaceRef) surfaceRef.current = element;
+  }, [surfaceRef]);
   const menuRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [selected, setSelected] = useState<EffectKind[]>([]);
   const [armed, setArmed] = useState<Armed | null>(null);
   const loaded = useRef<Armed | null>(null);
-  const placementHint = useRef<HTMLButtonElement>(null);
+  const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
@@ -380,7 +393,16 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   }
 
   function move(event: PointerEvent<HTMLElement>) {
+    if (placementCursor.current && event.pointerType !== "touch") placeCursor(event.clientX, event.clientY);
     if (code && event.pointerType === "mouse") setPointer(event.clientX, event.clientY, event.target);
+  }
+
+  function placeCursor(x: number, y: number) {
+    const node = placementCursor.current;
+    if (!node) return;
+    node.style.transform = "translate3d(" + Math.max(0, Math.min(window.innerWidth - node.offsetWidth, x + 12)) + "px," +
+      Math.max(0, Math.min(window.innerHeight - 38, y + 14)) + "px,0)";
+    node.hidden = false;
   }
 
   function pointToFrame(event: PointerEvent<HTMLElement>) {
@@ -484,6 +506,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   function clearArmed(restoreFocus: boolean) {
     loaded.current = null;
     setArmed(null);
+    setSelected([]);
     if (restoreFocus) opener.current?.focus({ preventScroll: true });
   }
 
@@ -514,9 +537,14 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
 
   useEffect(() => {
     if (!armed) return;
-    placementHint.current?.focus({ preventScroll: true });
+    const last = screenPointer.current;
+    if (last) placeCursor(last.x, last.y);
     function cancel(event: KeyboardEvent) {
-      if (event.key === "Escape") clearArmed(true);
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        setMenu(null);
+        clearArmed(true);
+      }
     }
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
@@ -525,7 +553,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
   function openAt(point: SignalPoint | null, x: number, y: number, trigger: HTMLElement | null, video: boolean, target?: EventTarget | null) {
     opener.current = trigger;
     const dialog = target instanceof Element ? target.closest<HTMLDialogElement>("dialog[open]") : null;
-    setSelected([]);
+    if (point) setSelected([]);
     setMenu({ point, video, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
   }
 
@@ -569,16 +597,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     const current = loaded.current;
     if (!current) return;
     clearArmed(true);
-    void sendEffects(current.kinds, point);
-  }
-
-  function confirmSelection() {
-    const kinds = effectSelection(selected);
-    if (!kinds || !menu || menu.point) return;
-    const next = { kinds, video: menu.video };
-    loaded.current = next;
-    setArmed(next);
     setMenu(null);
+    void sendEffects(current.kinds, point);
   }
 
   function pickEffect(kind: EffectKind) {
@@ -586,8 +606,15 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
       const point = menu.point;
       closeMenu();
       void sendEffects([kind], point);
-    } else {
-      setSelected((previous) => previous.includes(kind) ? previous.filter((entry) => entry !== kind) : [...previous, kind]);
+    } else if (menu) {
+      const current = loaded.current?.kinds ?? [];
+      const selection = current.includes(kind) ? current.filter((entry) => entry !== kind) : [...current, kind];
+      const kinds = effectSelection(selection);
+      if (selection.length && !kinds) return;
+      const next = kinds ? { kinds, video: menu.video } : null;
+      loaded.current = next;
+      setArmed(next);
+      setSelected(selection);
     }
   }
 
@@ -618,11 +645,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
     if (point) drop(point);
   }
 
-  const effectMenu = menu && <div ref={menuRef} role="dialog" aria-label="Palette d’effets" className="effect-menu"
+  const effectMenu = menu && <div ref={menuRef} role="dialog" aria-label="Palette d’effets" className="effect-menu" data-deposit-control
     style={{ left: menu.left, top: menu.top }} onKeyDown={(event) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clearArmed(false); closeMenu(); }
     }}>
-    <div className="effect-menu-heading"><b>{menu.point ? "Effets à cet endroit" : "Charger des effets"}</b>
+    <div className="effect-menu-heading"><b>{menu.point ? "Effets à cet endroit" : "Choisir les effets"}</b>
       <button className="icon-btn" type="button" aria-label="Fermer la palette" onClick={closeMenu}><X size={17}/></button></div>
     <div className="effect-grid">
       {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
@@ -632,12 +659,14 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
           <span aria-hidden="true" style={{ color: roomEffects[kind].color }}>{roomEffects[kind].icon}</span>{roomEffects[kind].label}
         </button>)}
     </div>
-    {!menu.point && <div className="effect-menu-actions"><span>{selected.length}/{effectsPerDrop}</span>
-      <button className="button primary" type="button" disabled={!selected.length} onClick={confirmSelection}>Charger</button></div>}
+    {!menu.point && <div className="effect-menu-actions">
+      <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
+    </div>}
   </div>;
   return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
-    <div ref={main} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
+    <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
+      data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
@@ -645,14 +674,17 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError }: {
           trailColor={prefs.effects && cursor.animation === "trail" ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
           <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}/><b>{cursor.name}</b>
         </Marker>)}
-        {prefs.effects && effects.map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
+        {prefs.effects && effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
           <VisualEffect effect={effect}/>
         </Marker>)}
       </div>}
+      {armed && <span ref={placementCursor} className="effect-placement-cursor" aria-hidden="true" hidden>
+        {armed.kinds.map((kind) => <span key={kind}>{roomEffects[kind].icon}</span>)}
+      </span>}
       {armed && <div className="effect-deposit-status" data-deposit-control>
         <span aria-live="polite"><Sparkles size={18}/> {armed.kinds.length} {armed.kinds.length === 1 ? "effet chargé" : "effets chargés"}</span>
         <span className="deposit-help">Clique ou touche l’endroit voulu.</span>
-        <button ref={placementHint} className="button secondary" type="button" onClick={dropAtCenter}>Déposer au centre</button>
+        <button className="button secondary" type="button" onClick={dropAtCenter}>Déposer au centre</button>
         <button className="button secondary" type="button" onClick={() => clearArmed(true)}>Annuler</button>
       </div>}
       {effectMenu && (menu?.dialog ? createPortal(effectMenu, menu.dialog) : effectMenu)}
