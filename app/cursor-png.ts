@@ -1,19 +1,20 @@
-import { cursorEdge, cursorPngBytes, maxCursorFileBytes, maxCursorFileEdge, pngDimensions } from "@/lib/cursor-png";
+import { cursorEdge, cursorPngBytes, pngDimensions } from "@/lib/cursor-png";
 
 export async function makeCursorPng(file: File) {
-  if (file.size > maxCursorFileBytes) throw new Error("Choisis un PNG de 256 Kio maximum.");
-  const size = pngDimensions(new Uint8Array(await file.arrayBuffer()));
+  const size = pngDimensions(new Uint8Array(await file.slice(0, 33).arrayBuffer()));
   if (!size) throw new Error("Choisis un fichier PNG valide.");
-  if (Math.max(size.width, size.height) > maxCursorFileEdge) throw new Error("Choisis une image de 256 × 256 pixels maximum.");
-  const bitmap = await createImageBitmap(file).catch(() => { throw new Error("Impossible de lire ce PNG."); });
+  const scale = cursorEdge / Math.max(size.width, size.height);
+  const width = Math.max(1, Math.round(size.width * scale));
+  const height = Math.max(1, Math.round(size.height * scale));
+  const bitmap = await createImageBitmap(file, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" })
+    .catch(() => { throw new Error("Le navigateur ne peut pas ouvrir ce PNG."); });
   try {
-    const scale = cursorEdge / Math.max(bitmap.width, bitmap.height);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Impossible de préparer ce PNG.");
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, width, height);
     const data = canvas.toDataURL("image/png");
     if (!cursorPngBytes(data)) throw new Error("Impossible de préparer ce PNG.");
     return data;

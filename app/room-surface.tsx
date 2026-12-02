@@ -68,7 +68,7 @@ export function RoomSignalSettings() {
           catch (error) { setPngError(error instanceof Error ? error.message : "Impossible de lire ce PNG."); }
           finally { setReadingPng(false); }
         }}/></label>
-      <small id="cursor-png-limit">PNG · 256 Kio et 256 × 256 px maximum</small>
+      <small id="cursor-png-limit">Ton PNG est redimensionné automatiquement à 36 px de côté au maximum.</small>
       {prefs.png && <button className="button secondary" type="button" onClick={() => { setPngError(""); setCursorPng(""); }}>Retirer le PNG</button>}
       {pngError && <p role="alert">{pngError}</p>}
     </div>

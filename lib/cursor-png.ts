@@ -1,5 +1,3 @@
-export const maxCursorFileBytes = 256 * 1024;
-export const maxCursorFileEdge = 256;
 export const cursorEdge = 36;
 export const maxSharedCursorBytes = 8192;
 export const cursorImageId = /^[a-f0-9]{32}$/;
