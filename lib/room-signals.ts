@@ -1,3 +1,5 @@
+import { cursorImageId } from "./cursor-png";
+
 export const signalZones = ["page", "header", "footer", "heading", "stage", "player", "details", "reactions", "video", "queue", "settings", "preferences"] as const;
 export type SignalZone = typeof signalZones[number];
 export type SignalPoint = { zone: SignalZone; x: number; y: number };
@@ -49,10 +51,10 @@ export const cursorAnimations = {
 } as const;
 export type CursorSkin = keyof typeof cursorSkins;
 export type CursorAnimation = keyof typeof cursorAnimations;
-export type CursorAppearance = { skin: CursorSkin; animation: CursorAnimation };
+export type CursorAppearance = { skin: CursorSkin; animation: CursorAnimation; image?: string };
 export const defaultAppearance: CursorAppearance = { skin: "mint", animation: "none" };
 
-export type RoomCursor = SignalPoint & { id: string; name: string; skin?: CursorSkin; animation?: CursorAnimation };
+export type RoomCursor = SignalPoint & { id: string; name: string; skin?: CursorSkin; animation?: CursorAnimation; image?: string };
 export type RoomSignals = { now: number; cursors: RoomCursor[]; effects: RoomEffect[] };
 export type ActiveRoom = { code: string; title: string; viewers: number; activeAt: number };
 
@@ -95,10 +97,11 @@ export function effectSelection(value: unknown): EffectKind[] | null {
 
 export function readAppearance(value: unknown): CursorAppearance | null {
   if (!value || typeof value !== "object") return null;
-  const { skin, animation } = value as Partial<CursorAppearance>;
+  const { skin, animation, image } = value as Partial<CursorAppearance>;
   if (typeof skin !== "string" || !Object.hasOwn(cursorSkins, skin)
     || typeof animation !== "string" || !Object.hasOwn(cursorAnimations, animation)) return null;
-  return { skin, animation };
+  if (image !== undefined && (typeof image !== "string" || !cursorImageId.test(image))) return null;
+  return image ? { skin, animation, image } : { skin, animation };
 }
 
 export function decodeEffectKinds(serialized: string | null, kind: EffectKind) {

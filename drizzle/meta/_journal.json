@@ -43,6 +43,13 @@
       "when": 1796204170883,
       "tag": "0005_lowly_meltdown",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796244050488,
+      "tag": "0006_special_nomad",
+      "breakpoints": true
     }
   ]
 }

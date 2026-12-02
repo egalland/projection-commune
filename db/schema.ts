@@ -26,6 +26,7 @@ export const members = sqliteTable("members", {
   cursorId: text("cursor_id"),
   cursorShared: integer("cursor_shared", { mode: "boolean" }),
   cursorSkin: text("cursor_skin").$type<CursorSkin>(),
+  cursorImage: text("cursor_image"),
   cursorAnimation: text("cursor_animation").$type<CursorAnimation>(),
 }, (table) => [
   primaryKey({ columns: [table.code, table.token] }),

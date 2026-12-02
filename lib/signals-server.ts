@@ -16,7 +16,7 @@ export async function getSignals(code: string, token: string, showCursors: boole
   const [cursors, recentEffects] = await Promise.all([
     showCursors ? db.select({
       id: members.cursorId, name: members.name, zone: members.cursorZone, x: members.cursorX, y: members.cursorY,
-      skin: members.cursorSkin, animation: members.cursorAnimation,
+      skin: members.cursorSkin, animation: members.cursorAnimation, image: members.cursorImage,
     }).from(members).where(and(eq(members.code, code), ne(members.token, token), eq(members.cursorShared, true),
       gt(members.cursorAt, now - cursorLifetime), gt(members.seenAt, now - presenceWindow),
     )).limit(50) : [],
@@ -27,8 +27,8 @@ export async function getSignals(code: string, token: string, showCursors: boole
   ]);
   return {
     now,
-    cursors: cursors.flatMap(({ id, name, zone, x, y, skin, animation }) => id && zone && x !== null && y !== null
-      ? [{ id, name, zone, x: x / 10000, y: y / 10000, ...(readAppearance({ skin, animation }) ?? defaultAppearance) }] : []),
+    cursors: cursors.flatMap(({ id, name, zone, x, y, skin, animation, image }) => id && zone && x !== null && y !== null
+      ? [{ id, name, zone, x: x / 10000, y: y / 10000, ...(readAppearance({ skin, animation, image: image ?? undefined }) ?? defaultAppearance) }] : []),
     effects: recentEffects.map(({ kinds, kind, x, y, ...effect }) =>
       ({ ...effect, kind, kinds: decodeEffectKinds(kinds, kind), x: x / 10000, y: y / 10000 })),
   } satisfies RoomSignals;
@@ -67,7 +67,7 @@ export async function postSignal(code: string, token: string, input: Record<stri
   const newSequence = or(isNull(members.cursorSeq), lt(members.cursorSeq, sequence));
   const appearance = readAppearance(input.appearance);
   if (input.appearance !== undefined && !appearance) return bad();
-  const style = appearance ? { cursorSkin: appearance.skin, cursorAnimation: appearance.animation } : {};
+  const style = appearance ? { cursorSkin: appearance.skin, cursorAnimation: appearance.animation, cursorImage: appearance.image ?? null } : {};
   if (input.action === "sharing" && typeof input.enabled === "boolean") {
     const updated = await db.update(members).set({
       cursorSeq: sequence, cursorShared: input.enabled, cursorAt: null, cursorZone: null, ...style,

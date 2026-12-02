@@ -532,6 +532,12 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-cursor { z-index: 1; color: #172836; }
 .cursor-icon { display: block; position: absolute; width: 32px; height: 32px; transform: translate(-7px, -4px); }
 .cursor-icon svg { position: absolute; inset: 0; stroke-linejoin: round; }
+.cursor-icon[data-cursor-image] { transform: none; width: 36px; height: 36px; }
+.cursor-icon img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; object-position: top left;
+  filter: drop-shadow(0 1px 2px #000b); pointer-events: none;
+}
+.cursor-preview .cursor-icon img { object-position: center; }
 .cursor-outline { stroke: #08111d; stroke-width: 5px; fill: #faffff; }
 .cursor-fill { stroke: #fff; stroke-width: 1.65px; fill: var(--cursor-color, #6cfed9); filter: drop-shadow(0 1px 3px #000b); }
 .room-cursor b { display: block; position: absolute; top: 23px; left: 18px; width: max-content; max-width: min(152px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; border: 1px solid #f1fffd; border-radius: 6px; background: #102033; color: #fff; box-shadow: 0 2px 6px #000c; font-size: 13px; font-weight: 750; line-height: 1.2; }
@@ -550,6 +556,19 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .cursor-personalization select { width: 100%; min-height: 34px; padding: 5px; font-size: 14px; }
 .cursor-preview { grid-column: 2; grid-row: 1 / span 2; min-width: 67px; min-height: 82px; position: relative; overflow: hidden; border: 1px solid #514367; border-radius: 9px; background: radial-gradient(ellipse at 50% 35%,#3b2e59,#1b1529 82%); display: grid; place-items: end center; padding-bottom: 6px; font-size: 11px; color: #d7c9e8; }
 .cursor-preview .cursor-icon { top: 16px; left: 22px; }
+.cursor-png-settings {
+  display: grid; gap: 6px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--border);
+}
+.signal-settings .cursor-png-settings label {
+  display: grid; width: 100%; gap: 5px; justify-content: stretch; padding: 0; border: 0;
+}
+.cursor-png-settings input { width: 100%; min-width: 0; color: var(--text); font-size: 13px; }
+.cursor-png-settings input::file-selector-button {
+  border: 1px solid var(--border); border-radius: 6px; margin-right: 6px; padding: 5px 8px;
+  background: #252840; color: var(--text); cursor: pointer;
+}
+.cursor-png-settings small { color: var(--muted); font-size: 12px; }
+.cursor-png-settings p { margin: 0; color: #ffb1b9; font-size: 13px; }
 .cursor-animation { position: absolute; inset: 0; color: var(--cursor-color); }
 .cursor-animation i { display: block; position: absolute; }
 .cursor-preview .cursor-icon[data-cursor-animation="trail"] .cursor-animation { transform: rotate(25deg); transform-origin: 12px 12px; }

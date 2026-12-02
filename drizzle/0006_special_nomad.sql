@@ -1,0 +1,1 @@
+ALTER TABLE `members` ADD `cursor_image` text;

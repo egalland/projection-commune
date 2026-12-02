@@ -6,6 +6,8 @@ import {
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { cursorImageId, cursorImagePath, cursorPngBytes } from "@/lib/cursor-png";
+import { makeCursorPng } from "./cursor-png";
 import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
@@ -17,7 +19,7 @@ const cursorFeedInterval = 145;
 const stillRefreshInterval = 520;
 const effectFeedInterval = 480;
 const preferenceKey = "projection-room-preferences";
-const defaultPrefs = { share: false, cursors: true, effects: true, appearance: defaultAppearance };
+const defaultPrefs = { share: false, cursors: true, effects: true, appearance: defaultAppearance, png: "" };
 type Prefs = typeof defaultPrefs;
 type EffectOnScreen = RoomEffect & { expires: number; age: number };
 type Menu = { point: SignalPoint | null; video: boolean; left: number; top: number; dialog: HTMLDialogElement | null };
@@ -26,6 +28,7 @@ const preferenceContext = createContext<{
   prefs: Prefs;
   setPreference(name: "share" | "cursors" | "effects", value: boolean): void;
   setAppearance(value: CursorAppearance): void;
+  setCursorPng(value: string): void;
   openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
   dropAtVideoCenter(): void;
   armed: Armed | null;
@@ -33,8 +36,10 @@ const preferenceContext = createContext<{
 
 export function RoomSignalSettings() {
   const value = useContext(preferenceContext);
+  const [readingPng, setReadingPng] = useState(false);
+  const [pngError, setPngError] = useState("");
   if (!value) return null;
-  const { prefs, setPreference, setAppearance } = value;
+  const { prefs, setPreference, setAppearance, setCursorPng } = value;
   return <section className="settings-card signal-settings" data-signal-zone="preferences">
     <div className="signal-settings-title"><div className="settings-icon"><MousePointer2 size={19}/></div><b>Curseurs et effets</b></div>
     <label><span>Partager mon curseur</span><input type="checkbox" role="switch" checked={prefs.share} onChange={(event) => setPreference("share", event.target.checked)}/></label>
@@ -49,7 +54,23 @@ export function RoomSignalSettings() {
         const appearance = readAppearance({ ...prefs.appearance, animation: event.target.value });
         if (appearance) setAppearance(appearance);
       }}>{Object.entries(cursorAnimations).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance} preview/><span>Aperçu</span></div>
+      <div className="cursor-preview" aria-hidden="true"><CursorGlyph {...prefs.appearance} imageSrc={prefs.png} preview/><span>Aperçu</span></div>
+    </div>
+    <div className="cursor-png-settings">
+      <label>Image du curseur <input type="file" accept=".png,image/png" disabled={readingPng}
+        aria-describedby="cursor-png-limit" onChange={async (event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (!file) return;
+          setReadingPng(true);
+          setPngError("");
+          try { setCursorPng(await makeCursorPng(file)); }
+          catch (error) { setPngError(error instanceof Error ? error.message : "Impossible de lire ce PNG."); }
+          finally { setReadingPng(false); }
+        }}/></label>
+      <small id="cursor-png-limit">PNG · 256 Kio et 256 × 256 px maximum</small>
+      {prefs.png && <button className="button secondary" type="button" onClick={() => { setPngError(""); setCursorPng(""); }}>Retirer le PNG</button>}
+      {pngError && <p role="alert">{pngError}</p>}
     </div>
   </section>;
 }
@@ -74,13 +95,19 @@ export function RoomVideoEffectTarget() {
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
 
-function CursorGlyph({ skin, animation, preview = false }: { skin?: CursorSkin; animation?: CursorAnimation; preview?: boolean }) {
+function CursorGlyph({ skin, animation, imageSrc, preview = false }: {
+  skin?: CursorSkin; animation?: CursorAnimation; imageSrc?: string; preview?: boolean;
+}) {
+  const [failedSrc, setFailedSrc] = useState("");
+  const showImage = Boolean(imageSrc && imageSrc !== failedSrc);
   const appearance = readAppearance({ skin, animation }) ?? defaultAppearance;
   const Icon = cursorIcons[appearance.skin];
   return <span className="cursor-icon" data-cursor-skin={appearance.skin} data-cursor-animation={appearance.animation}
+    data-cursor-image={showImage || undefined}
     style={{ "--cursor-color": cursorSkins[appearance.skin].color } as React.CSSProperties}>
     {appearance.animation !== "none" && (appearance.animation !== "trail" || preview) && <span className="cursor-animation" aria-hidden="true"><i/><i/><i/></span>}
-    <Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/>
+    {showImage ? <img src={imageSrc} alt="" draggable={false} onError={() => setFailedSrc(imageSrc || "")}/>
+      : <><Icon size={32} className="cursor-outline"/><Icon size={32} className="cursor-fill"/></>}
   </span>;
 }
 
@@ -236,7 +263,9 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const loaded = useRef<Armed | null>(null);
   const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
+  const prefsRef = useRef<Prefs>(defaultPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [sharingReady, setSharingReady] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
   const pointer = useRef<SignalPoint | null>(null);
@@ -246,7 +275,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const sharing = useRef(false);
   const desiredShare = useRef(false);
   const sequence = useRef(0);
-  const appearanceRef = useRef(defaultAppearance);
+  const appearanceRef = useRef<CursorAppearance>(defaultAppearance);
+  const uploads = useRef(Promise.resolve());
   const receivesEffects = useRef(true);
 
   function nextSequence() {
@@ -271,40 +301,77 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
-      appearanceRef.current = readAppearance(saved.appearance) ?? defaultAppearance;
+      const { skin, animation } = readAppearance(saved.appearance) ?? defaultAppearance;
+      appearanceRef.current = { skin, animation };
       receivesEffects.current = saved.effects !== false;
-      setPrefs({
+      prefsRef.current = {
         share: saved.share === true,
         cursors: typeof saved.cursors === "boolean" ? saved.cursors : localStorage.getItem("projection-cursors") !== "off",
         effects: receivesEffects.current,
         appearance: appearanceRef.current,
-      });
+        png: cursorPngBytes(saved.png) ? saved.png : "",
+      };
+      setPrefs(prefsRef.current);
     } catch { setPrefs(defaultPrefs); }
     setPrefsLoaded(true);
   }, []);
 
   function setPreference(name: "share" | "cursors" | "effects", value: boolean) {
-    const next = { ...prefs, [name]: value };
     if (name === "effects") receivesEffects.current = value;
-    setPrefs(next);
-    localStorage.setItem(preferenceKey, JSON.stringify(next));
+    savePreferences({ [name]: value });
     if (name === "share" && !value) {
       desiredShare.current = false;
       sharing.current = false;
       dirty.current = false;
+      setSharingReady(false);
+      appearanceRef.current = { ...appearanceRef.current, image: undefined };
     }
   }
 
   function setAppearance(appearance: CursorAppearance) {
-    appearanceRef.current = appearance;
-    const next = { ...prefs, appearance };
-    setPrefs(next);
-    localStorage.setItem(preferenceKey, JSON.stringify(next));
+    appearanceRef.current = { ...appearance, image: appearanceRef.current.image };
+    savePreferences({ appearance });
     if (sharing.current && pointer.current) {
       dirty.current = true;
       flushPointer.current();
     }
   }
+
+  function savePreferences(changes: Partial<Prefs>) {
+    const next = { ...prefsRef.current, ...changes };
+    prefsRef.current = next;
+    setPrefs(next);
+    try { localStorage.setItem(preferenceKey, JSON.stringify(next)); } catch {}
+  }
+
+  function setCursorPng(png: string) {
+    if (prefsRef.current.png === png) return;
+    appearanceRef.current = { ...appearanceRef.current, image: undefined };
+    savePreferences({ png });
+    flushPointer.current();
+  }
+
+  useEffect(() => {
+    if (!code || !prefs.share || !prefs.png || !sharingReady) return;
+    const bytes = cursorPngBytes(prefs.png);
+    if (!bytes) return;
+    let active = true;
+    uploads.current = uploads.current.then(async () => {
+      if (!active) return;
+      const response = await fetch(cursorImagePath(code), {
+        method: "PUT", headers: { "X-Projection-Session": getToken(), "Content-Type": "image/png" }, body: bytes,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!response.ok) throw new Error();
+      const { image } = await response.json() as { image: string };
+      if (!cursorImageId.test(image)) throw new Error();
+      if (active) {
+        appearanceRef.current = { ...appearanceRef.current, image };
+        flushPointer.current();
+      }
+    }).catch(() => { if (active) onError("Le PNG du curseur n’a pas pu être partagé."); });
+    return () => { active = false; };
+  }, [code, prefs.share, prefs.png, sharingReady, getToken, onError]);
 
   useEffect(() => {
     if (!code || !prefsLoaded || !prefs.share) return;
@@ -317,6 +384,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         if (!response.ok) throw new Error();
         if (active) {
           sharing.current = true;
+          setSharingReady(true);
           if (pointer.current) {
             dirty.current = true;
             flushPointer.current();
@@ -470,7 +538,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         if (prefs.cursors) setCursors((previous) =>
           previous.length === result.cursors.length && previous.every((cursor, index) => {
             const next = result.cursors[index];
-            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y && cursor.skin === next.skin && cursor.animation === next.animation;
+            return cursor.id === next.id && cursor.name === next.name && cursor.zone === next.zone && cursor.x === next.x && cursor.y === next.y && cursor.skin === next.skin && cursor.animation === next.animation && cursor.image === next.image;
           }) ? previous : result.cursors);
         if (prefs.effects) receiveEffects(result.effects, result.now);
       } catch {
@@ -656,10 +724,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
     </div>}
   </div>;
-  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
+  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, setCursorPng, openEffects, dropAtVideoCenter, armed }}>
     <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
       onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
+      style={prefs.png ? { cursor: `url("${prefs.png}") 0 0, auto` } : undefined}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
@@ -667,7 +736,9 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
           trailColor={prefs.effects && (cursor.animation === "trail" || cursor.animation === "comet")
             ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
-          <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}/><b>{cursor.name}</b>
+          <CursorGlyph skin={cursor.skin ?? defaultAppearance.skin} animation={prefs.effects ? cursor.animation ?? "none" : "none"}
+            imageSrc={cursor.image ? `${cursorImagePath(code)}?${new URLSearchParams({ id: cursor.id, v: cursor.image })}` : undefined}/>
+          <b>{cursor.name}</b>
         </Marker>)}
         {prefs.effects && effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
           <VisualEffect effect={effect}/>
