@@ -14,6 +14,7 @@ export const rooms = sqliteTable("rooms", {
 export const members = sqliteTable("members", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   token: text().notNull(),
+  mediaToken: text("media_token"),
   name: text().notNull(),
   seenAt: integer("seen_at").notNull(),
   cursorX: integer("cursor_x"),
@@ -29,6 +30,18 @@ export const members = sqliteTable("members", {
   primaryKey({ columns: [table.code, table.token] }),
   index("members_presence").on(table.code, table.seenAt),
 ]);
+
+export const films = sqliteTable("films", {
+  id: text().primaryKey(),
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  owner: text().notNull(),
+  title: text().notNull(),
+  mime: text().notNull(),
+  size: integer().notNull(),
+  uploadId: text("upload_id").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  ready: integer({ mode: "boolean" }).notNull().default(false),
+}, (table) => [index("films_expiry").on(table.expiresAt), index("films_room").on(table.code, table.expiresAt)]);
 
 
 export const effects = sqliteTable("room_effects", {

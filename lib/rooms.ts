@@ -2,9 +2,9 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, positionAt, reactions, videoId, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
+import { availableRates, fileRates, positionAt, reactions, videoId, videoLink, type Clip, type Salon, type Snapshot } from "./projection";
 
-class RequestError extends Error {
+export class RequestError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
@@ -25,10 +25,24 @@ export function sessionToken(request: Request) {
   return token;
 }
 
-export async function readInput(request: Request): Promise<Record<string, unknown>> {
+export async function readInput(request: Request, limit = 4096): Promise<Record<string, unknown>> {
   if (!request.headers.get("content-type")?.includes("application/json")) throw new RequestError(400, "Requête invalide.");
-  const text = await request.text();
-  if (text.length > 4096) throw new RequestError(413, "Le contenu est trop long.");
+  if (!request.body) throw new RequestError(400, "Requête invalide.");
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > limit) {
+      await reader.cancel();
+      throw new RequestError(413, "Le contenu est trop long.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
   try {
     const data: unknown = JSON.parse(text);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
@@ -54,6 +68,8 @@ function parseState(raw: string): Salon {
   state.playback.rate ??= 1;
   state.rates ??= [1];
   state.preferredRate ??= 1;
+  const now = Date.now();
+  state.queue = state.queue.filter((clip) => !clip.file || clip.file.expiresAt > now);
   return state;
 }
 
@@ -68,7 +84,7 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
   const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
   return {
     code: room.code, now: Date.now(), version: room.version, host,
-    canControl: host || state.control === "all",
+    canControl: host || state.control === "all" || Boolean(state.current?.file),
     people: people.filter((person) => person.token === token || Boolean(person.name)).map((person) => ({
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
@@ -143,25 +159,41 @@ function newClip(id: string, name: string): Clip {
 function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean) {
   if (state.current) state.history = [state.current, ...state.history].slice(0, 24);
   state.current = clip;
-  state.rates = [1];
-  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now, rate: 1 };
+  state.rates = clip?.file ? fileRates : [1];
+  const rate = state.rates.includes(state.preferredRate) ? state.preferredRate : 1;
+  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now, rate };
 }
 
 function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean, clip?: Clip) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
-  const canControl = host || state.control === "all";
+  const canControl = host || state.control === "all" || Boolean(state.current?.file);
   const requiresControl = ["playback", "rate", "next", "take", "move", "remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const index = state.queue.findIndex((entry) => entry.key === input.key);
   switch (input.action) {
+    case "add-file":
     case "add":
       if (!clip) break;
-      if (!state.current && canControl) loadClip(state, clip, now, false);
+      if (clip.file && [state.current, ...state.queue, ...state.history].some((entry) => entry?.key === clip.key)) return false;
+      if ((!state.current || (state.current.file && state.current.file.expiresAt <= now)) && (canControl || clip.file)) {
+        loadClip(state, clip, now, false);
+      }
       else {
         if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
         state.queue.push(clip);
       }
       break;
+    case "replay-file": {
+      const old = state.history.find((entry) => entry.key === input.key);
+      if (!old?.file || old.file.expiresAt <= now) throw new RequestError(410, "Ce fichier partagé a expiré.");
+      const replay = { ...old, key: crypto.randomUUID(), votes: [] };
+      if (!state.current || (state.current.file && state.current.file.expiresAt <= now)) loadClip(state, replay, now, false);
+      else {
+        if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
+        state.queue.push(replay);
+      }
+      break;
+    }
     case "playlist": {
       if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 50
         || !input.ids.every((id) => typeof id === "string" && videoId.test(id))) {
@@ -175,7 +207,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       break;
     }
     case "video-info": {
-      if (!state.current || state.current.key !== input.key) return false;
+      if (!state.current || state.current.file || state.current.key !== input.key) return false;
       const title = label(input.title, 160);
       let changed = false;
       if (title && state.current.title === `Vidéo YouTube · ${state.current.id}`) {
@@ -272,7 +304,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   return true;
 }
 
-export async function updateRoom(code: string, token: string, input: Record<string, unknown>) {
+export async function updateRoom(code: string, token: string, input: Record<string, unknown>, file?: Clip) {
   const db = getDb();
   const room = await roomRow(code);
   if (input.action === "join") {
@@ -309,7 +341,9 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
-  const clip = input.action === "add" ? await clipFor(input.url, own.name) : undefined;
+  const clip = input.action === "add" ? await clipFor(input.url, own.name)
+    : input.action === "add-file" && file ? { ...file, by: own.name } : undefined;
+  if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
   for (let attempt = 0; attempt < 6; attempt++) {
     const latest = attempt === 0 ? room : await roomRow(code);
     const state = parseState(latest.state);

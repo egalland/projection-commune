@@ -29,6 +29,13 @@
       "when": 1796157976443,
       "tag": "0003_faithful_power_pack",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796198054579,
+      "tag": "0004_short_sentinels",
+      "breakpoints": true
     }
   ]
 }

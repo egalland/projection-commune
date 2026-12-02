@@ -3,12 +3,15 @@
 import {
   ArrowUpToLine, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus,
-  RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Users, X, TvMinimalPlay,
+  RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { playbackRateLabel, playlistLink, positionAt, reactions, timecode, videoLink, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
+import { FilePlayer } from "./file-player";
+import { uploadFilm } from "./file-upload";
+import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -49,6 +52,7 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
 }
 
 function Thumb({ clip }: { clip: Clip }) {
+  if (clip.file) return <div className="thumb" aria-hidden="true"><Film size={18}/></div>;
   return <div className="thumb"><Play size={18}/><img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }}/></div>;
 }
 
@@ -71,6 +75,8 @@ export default function Page() {
   const [dialogError, setDialogError] = useState("");
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [filmProgress, setFilmProgress] = useState<{ name: string; percent: number } | null>(null);
+  const [fileVolume, setFileVolume] = useState(1);
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
@@ -86,6 +92,8 @@ export default function Page() {
   const queuedPlayback = useRef(Promise.resolve(true));
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const filmUpload = useRef<{ code: string; controller: AbortController } | null>(null);
 
   const modal = useRef<HTMLDialogElement>(null);
   const chatList = useRef<HTMLDivElement>(null);
@@ -131,6 +139,7 @@ export default function Page() {
     const code = result.snapshot.code;
     const previous = activeCode.current;
     activeCode.current = code;
+    if (filmUpload.current && filmUpload.current.code !== code) filmUpload.current.controller.abort();
     if (previous && previous !== code) void request(previous, { action: "leave" }, true).catch(() => {});
     live.current = null;
     timing.current = { latency: Infinity, at: 0 };
@@ -446,12 +455,41 @@ export default function Page() {
   function leave() {
     const code = activeCode.current;
     activeCode.current = "";
+    filmUpload.current?.controller.abort();
     live.current = null;
     setRoom(null);
     setPendingCode("");
     setDialog(null);
     window.history.replaceState(null, "", "/");
     if (code) void request(code, { action: "leave" }, true).catch(() => {});
+  }
+
+  async function addFilm(file: File | undefined) {
+    const code = activeCode.current;
+    if (!file || !code || filmUpload.current) return;
+    if (!filmType(file.name)) { setNotice("Choisis un fichier vidéo MP4 ou WebM."); return; }
+    if (file.size < 12 || file.size > maxFilmSize) { setNotice("Le fichier doit faire au maximum 2 Gio."); return; }
+    const controller = new AbortController();
+    filmUpload.current = { code, controller };
+    setFilmProgress({ name: file.name, percent: 0 });
+    try {
+      const snapshot = await uploadFilm(code, getToken(), file, controller.signal,
+        (sent) => setFilmProgress({ name: file.name, percent: Math.floor(sent / file.size * 100) }));
+      if (activeCode.current === code) {
+        const latest = live.current;
+        if (!latest || snapshot.version > latest.version || (snapshot.version === latest.version && snapshot.now >= latest.now)) {
+          live.current = snapshot;
+          setRoom(snapshot);
+        }
+        setNotice("Le fichier est disponible dans le salon pendant 24 heures.");
+      }
+    } catch (error) {
+      if (activeCode.current === code) setNotice(controller.signal.aborted ? "Envoi annulé."
+        : error instanceof Error ? error.message : "Le transfert vidéo a échoué.");
+    } finally {
+      filmUpload.current = null;
+      setFilmProgress(null);
+    }
   }
 
   function adjustClock(by: number) {
@@ -490,7 +528,7 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag"><TvMinimalPlay size={20}/> YouTube</span>
+            <span className="source-tag">{current?.file ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
 
@@ -499,12 +537,17 @@ export default function Page() {
             <section className="player-card" aria-label="Lecteur du salon">
               <div className="stage-slot"><div className="stage" data-signal-zone="stage">
                 {current ? <>
-                  <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
+                  {current.file
+                    ? <FilePlayer key={current.key} ref={player} code={room!.code} id={current.id} title={current.title}
+                      playback={state!.playback} offset={offset.current} getToken={getToken} volume={fileVolume}
+                      onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}/>
+                    : <Player ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
                     onReading={setReading} onEnded={onEnded} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
-                    onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>
+                    onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
                   {blocked && playing && !playerError && <button className="button primary enable" onClick={() => player.current?.command({ playing: true })}><Play size={18}/> Activer le lecteur</button>}
-                  {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture intégrée indisponible</b><span>{playerError}</span><a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a></div>}
+                  {playerError && <div className="player-error" role="status"><Film size={26}/><b>Lecture indisponible</b><span>{playerError}</span>{!current.file &&
+                    <a href={`https://www.youtube.com/watch?v=${current.id}`} target="_blank" rel="noreferrer">Ouvrir sur YouTube <ExternalLink size={15}/></a>}</div>}
                 </> : <div className="empty-stage">
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="rings" aria-hidden="true"><div/><div/><div/><div/></div>
@@ -512,7 +555,7 @@ export default function Page() {
                   <div className="stage-content">
                     <div className="stage-icon" aria-hidden="true"><Play size={38} fill="currentColor"/></div>
                     <strong>{room ? "À toi de lancer la séance" : "Le même écran. Où que tu sois."}</strong>
-                    <span>{room ? "Ajoute une vidéo YouTube pour commencer." : "Crée un salon et invite tes amis."}</span>
+                    <span>{room ? "Ajoute un lien YouTube ou un fichier vidéo." : "Crée un salon et invite tes amis."}</span>
                   </div>
                 </div>}
                 {current && <RoomVideoEffectTarget/>}
@@ -537,6 +580,11 @@ export default function Page() {
                     {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
                   </select>
                 </label>
+                {current.file && <label className="file-volume">
+                  <Volume2 size={16} aria-hidden="true"/>
+                  <input aria-label="Volume de mon lecteur" type="range" min="0" max="1" step=".05" value={fileVolume}
+                    onChange={(event) => setFileVolume(Number(event.currentTarget.value))}/>
+                </label>}
                 <RoomEffectButton video/>
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
@@ -550,9 +598,24 @@ export default function Page() {
               <div className="add-row">
                 <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube" maxLength={1024} required/>
                 <button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button>
+                {room && <button type="button" className="button secondary link-action"
+                  title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
+                  disabled={Boolean(filmProgress)} onClick={() => fileInput.current?.click()}><Upload size={17}/> <span>Fichier</span></button>}
                 {room ? <button type="button" className="button secondary link-action" title="Importer une playlist" aria-label="Importer une playlist" onClick={() => openDialog("playlist")}><ListMusic size={17}/> <span>Playlist</span></button>
                   : <button type="button" className="button secondary link-action" title="Essayer une vidéo d’exemple" aria-label="Essayer une vidéo d’exemple" onClick={() => { setUrl(example); document.getElementById("video-url")?.focus(); }}><ChevronRight size={17}/> <span>Exemple</span></button>}
               </div>
+              {room && <input ref={fileInput} type="file" accept=".mp4,.m4v,.webm,video/mp4,video/webm" hidden
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void addFilm(file);
+                }}/>}
+              {filmProgress && <div className="film-upload">
+                <span title={filmProgress.name}>{filmProgress.percent === 100 ? "Finalisation…" : `Envoi · ${filmProgress.percent} %`}</span>
+                <progress aria-label="Progression de l’envoi vidéo" value={filmProgress.percent} max={100}/>
+                <button type="button" className="icon-btn" title="Annuler l’envoi" aria-label="Annuler l’envoi vidéo"
+                  disabled={filmProgress.percent === 100} onClick={() => filmUpload.current?.controller.abort()}><X size={16}/></button>
+              </div>}
             </form>
           </div>
 
@@ -661,6 +724,7 @@ export default function Page() {
                   <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
                   <div>
                     <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
+                    {current?.file && <p>Pour les fichiers partagés, tous les participants pilotent la lecture.</p>}
                     {room?.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
                       : <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
                     {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
@@ -677,7 +741,9 @@ export default function Page() {
                 <div className="panel-heading"><h2>Historique</h2><span>{history.length}</span></div>
                 {history.length ? <ol className="clip-list">{history.map((clip) => <li className="queue-clip" key={clip.key}>
                   <Thumb clip={clip}/><div className="clip-copy"><b>{clip.title}</b><small>{clip.by}</small></div>
-                  <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file" onClick={() => void send({ action: "add", url: `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
+                  <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file"
+                    disabled={Boolean(clip.file && clip.file.expiresAt <= Date.now())}
+                    onClick={() => void send(clip.file ? { action: "replay-file", key: clip.key } : { action: "add", url: `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><Clock3 size={25}/></div><b>La séance commence</b><p>Retrouve ici les vidéos déjà passées.</p></div>}
               </div>}
               {settingsSection === "reactions" && <div className="settings-section reaction-panel" data-signal-zone="reactions">

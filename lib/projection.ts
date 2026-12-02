@@ -1,4 +1,7 @@
-export type Clip = { key: string; id: string; title: string; start: number; by: string; votes: string[] };
+export type Clip = {
+  key: string; id: string; title: string; start: number; by: string; votes: string[];
+  file?: { expiresAt: number };
+};
 export type Playback = { position: number; playing: boolean; changed: number; rate: number };
 export type Conversation = { id: string; author: string; body: string; at: number; mark?: { key: string; position: number } };
 export type Reaction = { id: string; emoji: string; author: string; at: number };
@@ -27,6 +30,7 @@ export type Snapshot = {
 };
 
 export const videoId = /^[A-Za-z0-9_-]{11}$/;
+export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 function youtubeURL(input: string) {
   try {
