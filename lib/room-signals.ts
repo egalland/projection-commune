@@ -15,6 +15,12 @@ export const roomEffects = {
   rings: { label: "Ondes", icon: "◎", color: "#83fbe5" },
   notes: { label: "Notes", icon: "♫", color: "#cdb6ff" },
   fireworks: { label: "Feu d’artifice", icon: "✷", color: "#ffa97e" },
+  meteors: { label: "Météores", icon: "☄︎", color: "#ff976e" },
+  aurora: { label: "Aurore boréale", icon: "∿", color: "#96ffc3" },
+  prism: { label: "Prisme", icon: "◇", color: "#b4c8ff" },
+  butterflies: { label: "Papillons", icon: "🦋", color: "#eac0ff" },
+  vortex: { label: "Vortex", icon: "꩜", color: "#c992ff" },
+  supernova: { label: "Supernova", icon: "✴", color: "#fff2af" },
 } as const;
 export type EffectKind = keyof typeof roomEffects;
 export type RoomEffect = SignalPoint & { id: string; kind: EffectKind; kinds?: EffectKind[]; at: number };
@@ -32,6 +38,9 @@ export const cursorAnimations = {
   trail: "Traînée",
   aura: "Aura",
   spark: "Étincelles",
+  orbit: "Orbite",
+  ripple: "Ondes",
+  echo: "Échos",
 } as const;
 export type CursorSkin = keyof typeof cursorSkins;
 export type CursorAnimation = keyof typeof cursorAnimations;
@@ -41,6 +50,25 @@ export const defaultAppearance: CursorAppearance = { skin: "mint", animation: "n
 export type RoomCursor = SignalPoint & { id: string; name: string; skin?: CursorSkin; animation?: CursorAnimation };
 export type RoomSignals = { now: number; cursors: RoomCursor[]; effects: RoomEffect[] };
 export type ActiveRoom = { code: string; title: string; viewers: number; activeAt: number };
+
+export function legacyRoomSignals(signals: RoomSignals): RoomSignals {
+  const effects: Partial<Record<EffectKind, EffectKind>> = {
+    meteors: "fire", aurora: "rings", prism: "confetti", butterflies: "petals", vortex: "rings", supernova: "fireworks",
+  };
+  const animations: Partial<Record<CursorAnimation, CursorAnimation>> = {
+    orbit: "spark", ripple: "aura", echo: "trail",
+  };
+  return {
+    ...signals,
+    cursors: signals.cursors.map((cursor) => ({
+      ...cursor, animation: cursor.animation ? animations[cursor.animation] ?? cursor.animation : undefined,
+    })),
+    effects: signals.effects.map((effect) => ({
+      ...effect, kind: effects[effect.kind] ?? effect.kind,
+      kinds: [...new Set((effect.kinds ?? [effect.kind]).map((kind) => effects[kind] ?? kind))],
+    })),
+  };
+}
 
 export const directoryLifetime = 60 * 60 * 1000;
 export const presenceWindow = 18000;

@@ -14,7 +14,7 @@ import { mediaRequest, uploadFilm } from "./file-upload";
 import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
-import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
+import { RoomEffectButton, RoomNativeVideoControls, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget } from "./room-surface";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -726,6 +726,7 @@ export default function Page() {
                   </select>
                 </label>}
                 <RoomEffectButton video/>
+                {embeddedControls && <RoomNativeVideoControls/>}
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
                   {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}

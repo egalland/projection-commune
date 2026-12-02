@@ -28,6 +28,8 @@ const preferenceContext = createContext<{
   setAppearance(value: CursorAppearance): void;
   openEffects(event: MouseEvent<HTMLButtonElement>, video: boolean): void;
   dropAtVideoCenter(): void;
+  nativeVideo: boolean;
+  toggleNativeVideo(): void;
   armed: Armed | null;
 } | null>(null);
 
@@ -70,6 +72,14 @@ export function RoomVideoEffectTarget() {
     aria-label="Déposer les effets au centre de la vidéo">
     <span><Sparkles size={18}/> Clique où déposer les effets</span>
   </button>;
+}
+
+export function RoomNativeVideoControls() {
+  const value = useContext(preferenceContext);
+  if (!value?.prefs.share) return null;
+  return <button type="button" className="button secondary room-effect-button" data-deposit-control
+    title="Utiliser les commandes intégrées de YouTube ou reprendre le partage du curseur sur l’image"
+    aria-pressed={value.nativeVideo} onClick={value.toggleNativeVideo}><Navigation size={16}/> Commandes YouTube</button>;
 }
 
 const cursorIcons = { mint: MousePointer2, comet: Navigation, diamond: Diamond, bolt: Zap, flower: Flower2, rocket: Rocket };
@@ -140,10 +150,15 @@ function Marker({ root, point, children, className, trailColor }: {
     element.dataset.labelSide = current.screenX > document.documentElement.clientWidth - 180 ? "left" : "right";
     element.dataset.labelHeight = current.screenY > document.documentElement.clientHeight - 44 ? "up" : "down";
     if (last.current?.x === current.x && last.current?.y === current.y && last.current?.zone === point.zone) return;
-    element.dataset.animate = String(animate && last.current?.zone === point.zone);
-    if (trailColor && animate && last.current?.zone === point.zone
+    const previous = last.current;
+    const follow = Boolean(animate && previous && (previous.zone === point.zone
+      || Math.hypot(current.x - previous.x, current.y - previous.y) < 130));
+    element.dataset.animate = String(follow);
+    if (trailColor && follow && previous
       && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const segment = trailSegment(last.current, current);
+      const renderedTransform = typeof DOMMatrixReadOnly !== "undefined" ? getComputedStyle(element).transform : "none";
+      const drawn = renderedTransform === "none" ? null : new DOMMatrixReadOnly(renderedTransform);
+      const segment = trailSegment(drawn ? { x: drawn.m41, y: drawn.m42 } : previous, current);
       if (segment) {
         const index = nextTrail.current++ % trailSegments;
         const segmentNode = trail.current[index];
@@ -152,10 +167,10 @@ function Marker({ root, point, children, className, trailColor }: {
           segmentNode.style.width = `${segment.length}px`;
           const transform = `translate3d(${segment.x}px, ${segment.y}px, 0) rotate(${segment.angle}rad)`;
           trailAnimations.current[index] = segmentNode.animate([
-            { opacity: 0.24, transform: `${transform} scaleX(0.06)` },
-            { opacity: 0.92, transform: `${transform} scaleX(1)`, offset: cursorFollowDuration / trailDuration },
-            { opacity: 0.45, transform: `${transform} scaleX(1)`, offset: 0.50 },
-            { opacity: 0, transform: `${transform} scaleX(1)` },
+            { opacity: 0.48, transform: `${transform} scaleX(0.015)` },
+            { opacity: 0.9, transform: `${transform} scaleX(1)`, offset: cursorFollowDuration / trailDuration, easing: "ease-out" },
+            { opacity: 0.32, transform: `${transform} scaleX(1)`, offset: 0.52, easing: "ease-in-out" },
+            { opacity: 0, transform: `${transform} scaleX(1) scaleY(.4)` },
           ], { duration: trailDuration, easing: "linear" });
         }
       }
@@ -231,6 +246,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const loaded = useRef<Armed | null>(null);
   const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
+  const [nativeVideo, setNativeVideo] = useState(false);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [cursors, setCursors] = useState<RoomCursor[]>([]);
   const [effects, setEffects] = useState<EffectOnScreen[]>([]);
@@ -284,6 +300,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     setPrefs(next);
     localStorage.setItem(preferenceKey, JSON.stringify(next));
     if (name === "share" && !value) {
+      setNativeVideo(false);
       desiredShare.current = false;
       sharing.current = false;
       dirty.current = false;
@@ -400,30 +417,18 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   function placeCursor(x: number, y: number) {
     const node = placementCursor.current;
     if (!node) return;
+    node.hidden = false;
     node.style.transform = "translate3d(" + Math.max(0, Math.min(window.innerWidth - node.offsetWidth, x + 12)) + "px," +
       Math.max(0, Math.min(window.innerHeight - 38, y + 14)) + "px,0)";
-    node.hidden = false;
   }
 
-  function pointToFrame(event: PointerEvent<HTMLElement>) {
-    if (!code || event.pointerType !== "mouse") return;
-    const current = main.current;
-    const related = event.relatedTarget;
-    if (!current) return;
-    const target = related instanceof Element ? related : document.elementFromPoint(event.clientX, event.clientY);
-    if (target instanceof HTMLIFrameElement && current.contains(target) && zoneAt(target)?.dataset.signalZone === "stage") {
-      setPointer(event.clientX, event.clientY, target);
-    }
+  function enterNativeFrame(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType === "mouse" && event.relatedTarget instanceof HTMLIFrameElement) hidePointer();
   }
 
   function leaveSurface(event: PointerEvent<HTMLElement>) {
-    const root = main.current;
-    const target = document.elementFromPoint(event.clientX, event.clientY);
-    if (root && target instanceof HTMLIFrameElement && root.contains(target) && zoneAt(target)?.dataset.signalZone === "stage") {
-      setPointer(event.clientX, event.clientY, target);
-      return;
-    }
-    hidePointer();
+    if (placementCursor.current) placementCursor.current.hidden = true;
+    if (event.pointerType === "mouse") hidePointer();
   }
 
   useEffect(() => {
@@ -457,7 +462,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     let timer = 0;
     let request: AbortController | null = null;
     let lastReceived = Date.now();
-    const query = new URLSearchParams({ c: prefs.cursors ? "1" : "0", e: prefs.effects ? "1" : "0" });
+    const query = new URLSearchParams({ c: prefs.cursors ? "1" : "0", e: prefs.effects ? "1" : "0", visuals: "2" });
     async function tick() {
       if (!active || document.hidden || request) return;
       const now = performance.now();
@@ -663,10 +668,13 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
     </div>}
   </div>;
-  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed }}>
-    <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move} onPointerOut={pointToFrame}
+  return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, openEffects, dropAtVideoCenter, armed,
+    nativeVideo, toggleNativeVideo: () => setNativeVideo((value) => !value) }}>
+    <div ref={connectSurface} className="site room-surface screen-app" onPointerMove={move} onPointerDownCapture={move}
+      onPointerOut={enterNativeFrame}
       onPointerLeave={leaveSurface} onContextMenu={contextualEffects} onClickCapture={coordinateClick}
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
+      data-share-video-pointer={prefs.share && !nativeVideo || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && <div className="room-signal-layer" aria-hidden="true">
