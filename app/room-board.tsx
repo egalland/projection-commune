@@ -432,6 +432,10 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
 
   function startStroke(event: PointerEvent<HTMLDivElement>) {
     if ((tool !== "draw" && tool !== "erase") || gesture.current || undoBusy.current || event.button !== 0 || !layer.current) return;
+    event.preventDefault();
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) selection.removeAllRanges();
+    setSelected("");
     const id = crypto.randomUUID();
     const points = [point(event)];
     const ink: BoardInk = tool === "erase" ? { id, kind: "erase", points, width: eraserWidth }
@@ -555,7 +559,8 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   return <>
     <div ref={layer} className="room-board" data-tool={tool} data-deposit-control hidden={!shown}
       onPointerDown={startStroke} onPointerMove={updateGesture} onPointerUp={finishGesture}
-      onPointerCancel={finishGesture} onLostPointerCapture={finishGesture}>
+      onPointerCancel={finishGesture} onLostPointerCapture={finishGesture}
+      onDragStart={(event) => { if (tool === "draw" || tool === "erase") event.preventDefault(); }}>
       {images.map((image) => {
         const { box, angle = 0 } = draft?.kind === "image" && draft.id === image.id ? draft : image;
         const editing = editable && image.id === selected;
@@ -596,9 +601,9 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
           <button type="button" className="icon-btn" title={shown ? "Masquer le calque" : "Afficher le calque"}
             aria-label={shown ? "Masquer le calque" : "Afficher le calque"} aria-pressed={shown} onClick={toggleVisibility}>{shown ? <Eye size={16}/> : <EyeOff size={16}/>}</button>
           <button type="button" className="icon-btn" aria-label="Dessiner" title="Dessiner" aria-pressed={tool === "draw"} disabled={!shown || !ready || confirmClear}
-            onClick={() => setMode(tool === "draw" ? "view" : "draw")}><Pencil size={16}/></button>
+            onClick={() => { setSelected(""); setMode(tool === "draw" ? "view" : "draw"); }}><Pencil size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Gomme" title="Gomme" aria-pressed={tool === "erase"} disabled={!shown || !ready || confirmClear}
-            onClick={() => setMode(tool === "erase" ? "view" : "erase")}><Eraser size={16}/></button>
+            onClick={() => { setSelected(""); setMode(tool === "erase" ? "view" : "erase"); }}><Eraser size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Déplacer ou redimensionner les images" title="Déplacer ou redimensionner les images"
             aria-pressed={tool === "image"} disabled={!shown || !ready || !images.length || confirmClear}
             onClick={() => setMode(tool === "image" ? "view" : "image")}><Move size={16}/></button>

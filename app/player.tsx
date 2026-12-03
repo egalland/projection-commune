@@ -18,6 +18,11 @@ type YoutubePlayer = {
   getAvailablePlaybackRates(): number[];
   setPlaybackRate(rate: number): void;
   getPlayerState(): number;
+  getVolume(): number;
+  setVolume(volume: number): void;
+  isMuted(): boolean;
+  mute(): void;
+  unMute(): void;
   destroy(): void;
 };
 type PlayerEvent = { target: YoutubePlayer; data: number };
@@ -128,16 +133,20 @@ export function PlaylistPreview({ id, onLoad, onError }: {
 }
 
 export type PlayerReading = { time: number; duration: number; rate: number; mode: number; drift: number };
+export type YoutubeSound = { level: number; muted: boolean };
 export type PlayerHandle = {
   command(input?: { position?: number; playing?: boolean; rate?: number }): void;
   reading(): PlayerReading | null;
   activateSound?(): void;
+  setSound?(sound: YoutubeSound): void;
 };
 type Props = {
   clip: Clip;
   playback: Playback;
   offset: number;
   canControl: boolean;
+  sound: YoutubeSound | null;
+  onSound(sound: YoutubeSound): void;
   onReading(reading: PlayerReading): void;
   onVideoInfo(key: string, rates: number[], title: string): void;
   onNativePlayback(input: { position: number; playing?: boolean }, base: number): void;
@@ -174,7 +183,27 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   const cueAt = useRef(0);
   const divergedAt = useRef(0);
   const sentInfo = useRef("");
+  const reportedSound = useRef<YoutubeSound | null>(null);
+  const soundCommandUntil = useRef(0);
   latest.current = props;
+
+  function applySound(target: YoutubePlayer, sound: YoutubeSound) {
+    reportedSound.current = sound;
+    soundCommandUntil.current = Date.now() + 700;
+    if (sound.muted) target.mute();
+    target.setVolume(sound.level);
+    if (!sound.muted) target.unMute();
+  }
+
+  function readSound(target: YoutubePlayer) {
+    const level = target.getVolume();
+    const muted = target.isMuted();
+    if (!Number.isFinite(level) || typeof muted !== "boolean" || Date.now() < soundCommandUntil.current) return;
+    if (reportedSound.current?.level === level && reportedSound.current.muted === muted) return;
+    const sound = { level, muted };
+    reportedSound.current = sound;
+    latest.current.onSound(sound);
+  }
 
   function expectedTime(now = Date.now()) {
     const { playback, offset } = latest.current;
@@ -238,6 +267,9 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
       sync(input);
     },
     reading() { return measured.current; },
+    setSound(sound) {
+      if (ready.current && player.current) applySound(player.current, sound);
+    },
   }));
 
   function loadClip(target: YoutubePlayer, recover = false) {
@@ -267,6 +299,7 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
   function readPlayer() {
     const target = player.current;
     if (!target || !ready.current) return;
+    readSound(target);
     const props = latest.current;
     if (mediaKey.current !== props.clip.key) loadClip(target);
     if (broken.current) return;
@@ -375,6 +408,9 @@ export const Player = forwardRef<PlayerHandle, Props>(function Player(props, ref
             window.clearTimeout(startup);
             player.current = event.target;
             ready.current = true;
+            const sound = latest.current.sound;
+            if (sound) applySound(event.target, sound);
+            else readSound(event.target);
             latest.current.onError("");
             if (latest.current.clip.key !== mediaKey.current) loadClip(event.target);
             else sync(undefined, true);

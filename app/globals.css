@@ -87,6 +87,7 @@ h1 { margin-top: 7px; font-size: clamp(2.45rem, 4.65vw, 4.45rem); letter-spacing
 .file-volume { display: inline-flex; gap: 5px; align-items: center; }
 .file-volume input { width: clamp(36px, 8vw, 75px); accent-color: var(--lime); }
 .file-volume .volume-toggle { width: 30px; height: 30px; }
+.youtube-volume input { width: clamp(56px, 9vw, 95px); }
 .screen-app .output-choice { min-height: 31px; padding: 3px 7px; font-size: 13px; }
 .media-track-choice { display: inline-flex; gap: 5px; align-items: center; min-width: 0; }
 .media-track-choice select { max-width: min(174px, 42vw); min-height: 31px; padding: 3px 6px; font-size: 13px; }
@@ -871,7 +872,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   --cinema-dock-top: calc(var(--cinema-bottom) + var(--cinema-dock-height));
   --cinema-clearance: calc(var(--cinema-dock-top) + 10px);
 }
-.screen-app[data-cinema-hidden="true"]:not(:has(.playback-dock[data-dock-awake], .playback-dock :focus-visible)) {
+.screen-app[data-cinema-hidden="true"]:not(:has(.playback-dock[data-dock-awake], .playback-dock :focus-visible, .youtube-volume :focus)) {
   --cinema-clearance: 0px;
 }
 .screen-app[data-cinema="true"] .room-view,
@@ -961,7 +962,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   background: #080a10; color: #fff;
 }
 .screen-app[data-cinema-hidden="true"] :is(.topbar, .room-heading, .cinema-panel-tools, .side, .add-video) { display: none; }
-.screen-app[data-cinema-hidden="true"] .playback-dock:not([data-dock-awake], :has(:focus-visible)) { visibility: hidden; }
+.screen-app[data-cinema-hidden="true"] .playback-dock:not([data-dock-awake], :has(:focus-visible, .youtube-volume :focus)) { visibility: hidden; }
 
 .effect-placement-cursor {
   position: fixed; top: 0; left: 0; z-index: 11; display: inline-flex; gap: 2px; padding: 3px 6px;
@@ -1008,6 +1009,10 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board { position: absolute; inset: 0; z-index: 7; overflow: hidden; pointer-events: none; isolation: isolate; }
 .room-board[hidden] { display: none; }
 .room-board[data-tool="draw"], .room-board[data-tool="erase"] { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.screen-app:has(.room-board:is([data-tool="draw"], [data-tool="erase"])) {
+  -webkit-user-select: none;
+  user-select: none;
+}
 .room-board[data-tool="image"] .room-board-image, .room-board .room-board-grab, .room-board .room-board-handle {
   pointer-events: auto; touch-action: none;
 }

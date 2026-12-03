@@ -10,7 +10,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 2. Ajoute une vidéo ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
 3. Lance une vidéo depuis la playlist. La vidéo en cours est mise en évidence et la suivante se lance dans l’ordre de la liste.
 
-Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser l’affichage des curseurs et des effets.
+Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser l’affichage des curseurs et des effets.
 
 ## Ajouter des vidéos depuis YouTube
 
@@ -24,7 +24,7 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 ## Dessiner dans le salon
 
-Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les gestes sont visibles en direct dans le salon. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
+Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Le crayon et la gomme désactivent la sélection d’images et de texte pendant le geste. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les gestes sont visibles en direct dans le salon. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
 
 ## Partager un film avec VLC direct
 

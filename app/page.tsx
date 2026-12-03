@@ -8,7 +8,7 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { clipSources, needsYoutubeTitle, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, reactions, timecode, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
-import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading } from "./player";
+import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
 import { FilePlayer } from "./file-player";
 import { mediaRequest, uploadFilm } from "./file-upload";
@@ -101,6 +101,13 @@ export default function Page() {
   const [adding, setAdding] = useState(false);
   const [filmProgress, setFilmProgress] = useState<{ name: string; percent: number } | null>(null);
   const [fileVolume, setFileVolume] = useState(1);
+  const [youtubeSound, setYoutubeSound] = useState<YoutubeSound | null>(null);
+  const sound = youtubeSound ?? { level: 100, muted: false };
+  const youtubeMuted = sound.muted || sound.level === 0;
+  function changeYoutubeSound(next: YoutubeSound) {
+    setYoutubeSound(next);
+    player.current?.setSound?.(next);
+  }
   const [vlcHostClip, setVlcHostClip] = useState<string | null>(null);
   const [browserSound, setBrowserSound] = useState(false);
   const [vlcCode, setVlcCode] = useState("");
@@ -691,6 +698,7 @@ export default function Page() {
                       onVlcHost={(host) => setVlcHostClip(host ? current.key : null)}
                       onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError} onVlcError={setNotice}/>
                     : <Player key={youtubeRetry} ref={player} clip={current} playback={state!.playback} offset={offset.current} canControl={canControl}
+                    sound={youtubeSound} onSound={setYoutubeSound}
                     onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError}
                     onNativePlayback={nativePlayback} onNativeRate={changeRate}
                     onVideoInfo={(key, rates, title) => { void send({ action: "video-info", key, rates, title, ratesReady: true }); }}/>}
@@ -749,6 +757,20 @@ export default function Page() {
                     {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
                   </select>
                 </label>
+                {embeddedControls && <div className="file-volume youtube-volume" data-deposit-control>
+                  <button type="button" className="icon-btn volume-toggle" disabled={Boolean(playerError)}
+                    title={youtubeMuted ? "Activer mon son YouTube" : "Couper mon son YouTube"}
+                    aria-label={youtubeMuted ? "Activer mon son YouTube" : "Couper mon son YouTube"}
+                    onClick={() => changeYoutubeSound({ level: sound.level || 100, muted: !youtubeMuted })}>
+                    {youtubeMuted ? <VolumeX size={16}/> : <Volume2 size={16}/>}
+                  </button>
+                  <input aria-label="Volume YouTube" aria-valuetext={`${youtubeMuted ? 0 : sound.level} %`}
+                    type="range" min="0" max="100" step="1" value={youtubeMuted ? 0 : sound.level}
+                    disabled={Boolean(playerError)} onChange={(event) => {
+                      const level = Number(event.currentTarget.value);
+                      changeYoutubeSound(level ? { level, muted: false } : { ...sound, muted: true });
+                    }}/>
+                </div>}
                 {(current.file || current.direct) && <div className="file-volume">
                   {directHost ? <button type="button" className="button secondary output-choice" aria-pressed={browserSound}
                     title={browserSound ? "Passer le son dans VLC" : "Écouter le son dans le navigateur"}
