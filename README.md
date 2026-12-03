@@ -10,7 +10,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 2. Ajoute une vidéo ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
 3. Lance une vidéo depuis la playlist. La vidéo en cours est mise en évidence et la suivante se lance dans l’ordre de la liste.
 
-Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser l’affichage des curseurs et des effets.
+Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser les curseurs et les effets. Dans les réglages, **Voir mon style de curseur** affiche pour toi le style intégré ou le PNG choisi. **Partager mon curseur** contrôle sa visibilité pour les autres.
 
 ## Ajouter des vidéos depuis YouTube
 

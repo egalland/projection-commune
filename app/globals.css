@@ -407,11 +407,13 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .playlist-preview iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 
 .heading-actions { display: flex; align-items: center; gap: 8px; }
-.room-signal-layer { position: absolute; z-index: 8; inset: 0; pointer-events: none; overflow: clip; }
+.room-signal-layer, .local-cursor-layer { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
+.room-signal-layer { z-index: 8; }
+.local-cursor-layer { z-index: 30; }
 .room-cursor, .room-effect-marker, .local-cursor-effects { position: absolute; inset: 0 auto auto 0; will-change: transform; }
 .local-cursor-effects { z-index: 2; }
-.screen-app:has(.local-cursor-effects[data-render-cursor]:not([hidden])),
-.screen-app:has(.local-cursor-effects[data-render-cursor]:not([hidden])) * { cursor: none !important; }
+.screen-app:has(.local-cursor-effects[data-render-cursor]:not([hidden])):not(:has(dialog:modal)),
+.screen-app:has(.local-cursor-effects[data-render-cursor]:not([hidden])):not(:has(dialog:modal)) * { cursor: none !important; }
 .room-cursor[data-animate="true"] { transition: transform 165ms linear; }
 .room-cursor[hidden], .room-effect-marker[hidden], .local-cursor-effects[hidden] { display: none; }
 .signal-settings { display: grid; gap: 0; padding: 12px 13px 8px; }
