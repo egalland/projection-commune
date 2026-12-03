@@ -61,20 +61,30 @@ export async function POST(request: Request, { params }: Context) {
     const db = await authorise(request, code);
     const input = await readInput(request, Math.ceil(boardImageBytes / 3) * 4 + 4096);
     const { action, id } = input;
+    const now = Date.now();
+    const touchRoom = () => db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code));
+    if (action === "clear") {
+      await db.batch([db.delete(boardItems).where(eq(boardItems.code, code)), touchRoom()]);
+      return Response.json(null, { headers });
+    }
     if (typeof id !== "string" || !idPattern.test(id)) throw new RequestError(400, "Objet du calque invalide.");
     const scope = and(eq(boardItems.code, code), eq(boardItems.id, id));
-    const now = Date.now();
     let item: BoardItem | null = null;
     if (action === "remove") {
       await db.delete(boardItems).where(scope);
     } else if (action === "move") {
       const box = readBoardBox(input.box);
       if (!box) throw new RequestError(400, "Dimensions de l’image invalides.");
-      const image: BoardItem = { id, kind: "image", box };
-      const row = await db.update(boardItems).set({ data: JSON.stringify(image) })
-        .where(and(scope, eq(boardItems.kind, "image"))).returning({ id: boardItems.id }).get();
+      const angle = input.angle;
+      if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
+        throw new RequestError(400, "Rotation de l’image invalide.");
+      }
+      const withBox = sql`json_set(${boardItems.data}, '$.box', json(${JSON.stringify(box)}))`;
+      const data = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
+      const row = await db.update(boardItems).set({ data })
+        .where(and(scope, eq(boardItems.kind, "image"))).returning({ data: boardItems.data }).get();
       if (!row) throw new RequestError(404, "Cette image a été retirée.");
-      item = image;
+      item = JSON.parse(row.data) as BoardItem;
     } else {
       let image: string | null = null;
       if (action === "image") {
@@ -104,7 +114,7 @@ export async function POST(request: Request, { params }: Context) {
         item = JSON.parse(existing.data) as BoardItem;
       }
     }
-    await db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code));
+    await touchRoom();
     return Response.json(item, { headers });
   } catch (error) { return fail(error); }
 }

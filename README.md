@@ -22,9 +22,9 @@ Le bouton affiche une coche sur les vidéos déjà présentes, même ajoutées d
 
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 
-## Dessiner sur la vidéo
+## Dessiner dans le salon
 
-Ouvre **Calque** dans le lecteur du salon. Trace au crayon, efface un trait avec la gomme ou ajoute une image. Avec l’outil de déplacement, fais glisser une image et utilise la poignée dans son angle pour la redimensionner. Les traits et les images restent enregistrés dans le salon. Chacun peut masquer le calque pour lui-même.
+Ouvre le **Calque** depuis la playlist. Le panneau s’ouvre à côté de la vidéo avec la discussion toujours accessible. Trace au crayon, efface un trait avec la gomme ou ajoute une image. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les traits et les images restent enregistrés dans le salon. Chacun peut masquer le calque pour lui-même. **Tout effacer** vide le calque partagé après confirmation.
 
 ## Partager un film avec VLC direct
 

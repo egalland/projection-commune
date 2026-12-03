@@ -1,16 +1,18 @@
 "use client";
 
-import { Eye, EyeOff, Eraser, ImagePlus, Move, Pencil, PenLine, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Eye, EyeOff, Eraser, ImagePlus, Move, Pencil, PenLine, RotateCw, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { boardColors, boardImageBytes, boardMaxPoints, boardScale,
   type BoardBox, type BoardImage, type BoardItem, type BoardPoint, type BoardStroke } from "@/lib/room-board";
 
 type Mode = "view" | "draw" | "image" | "erase";
+type ImageAction = "move" | "resize" | "rotate";
 type Gesture =
   | { pointer: number; stroke: BoardStroke }
-  | { pointer: number; origin: BoardPoint; box: BoardBox; image: BoardImage; resize: boolean };
+  | { pointer: number; origin: BoardPoint; originAngle: number; original: BoardImage; image: BoardImage; action: ImageAction };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
+const normalAngle = (angle: number) => ((Math.round(angle) % 360 + 540) % 360) - 180;
 const visibilityKey = "projection-board-visible";
 
 function placed(box: BoardBox, dx: number, dy: number): BoardBox {
@@ -76,8 +78,8 @@ function BoardRaster({ endpoint, id, getToken }: { endpoint: string; id: string;
   return src ? <img src={src} alt="" draggable={false}/> : null;
 }
 
-export function RoomBoard({ code, getToken, controlsVisible }: {
-  code: string; getToken(): string; controlsVisible: boolean;
+export function RoomBoard({ code, getToken, onClose }: {
+  code: string; getToken(): string; onClose(): void;
 }) {
   const endpoint = `/api/rooms/${code}/board`;
   const layer = useRef<HTMLDivElement>(null);
@@ -87,7 +89,6 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
   const writeEpoch = useRef(0);
   const etag = useRef("");
   const [shown, setShown] = useState(true);
-  const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("view");
   const [color, setColor] = useState<string>(boardColors[0]);
   const [width, setWidth] = useState(4);
@@ -96,7 +97,25 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
   const [selected, setSelected] = useState("");
   const [loadingImage, setLoadingImage] = useState(false);
   const [error, setError] = useState("");
-  const tool = controlsVisible && open && shown ? mode : "view";
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const tool = shown && !confirmClear && !clearing ? mode : "view";
+
+  useEffect(() => {
+    if (!selected) return;
+    function deselect(event: globalThis.PointerEvent) {
+      if (event.target instanceof Element && !event.target.closest("[data-board-image]")) setSelected("");
+    }
+    function escape(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) setSelected("");
+    }
+    document.addEventListener("pointerdown", deselect, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", deselect, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [selected]);
 
   useEffect(() => { setShown(localStorage.getItem(visibilityKey) !== "false"); }, []);
 
@@ -145,14 +164,34 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
         throw new Error(result?.error || "Impossible d’enregistrer le calque.");
       }
       const item = await response.json<BoardItem | null>();
-      setItems((previous) => item
+      setItems((previous) => action === "clear" ? [] : item
         ? previous.some((entry) => entry.id === id)
           ? previous.map((entry) => entry.id === id ? item : entry)
           : [...previous, item]
         : previous.filter((entry) => entry.id !== id));
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Impossible d’enregistrer le calque.");
+      return false;
     } finally { pending.current--; }
+  }
+
+  async function clearBoard() {
+    if (pending.current || clearing) return;
+    setClearing(true);
+    if (await save("", "clear")) {
+      setSelected("");
+      setDraft(null);
+    }
+    setClearing(false);
+    setConfirmClear(false);
+  }
+
+  function pointerAngle(event: PointerEvent, box: BoardBox) {
+    const bounds = layer.current!.getBoundingClientRect();
+    const x = bounds.left + (box.x + box.w / 2) / boardScale * bounds.width;
+    const y = bounds.top + (box.y + box.h / 2) / boardScale * bounds.height;
+    return Math.atan2(event.clientY - y, event.clientX - x) * 180 / Math.PI;
   }
 
   function point(event: PointerEvent): BoardPoint {
@@ -169,12 +208,13 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
     setDraft(stroke);
   }
 
-  function startImage(event: PointerEvent, image: BoardImage, resize: boolean) {
-    if (tool !== "image" || gesture.current || event.button !== 0 || !layer.current) return;
+  function startImage(event: PointerEvent, image: BoardImage, action: ImageAction) {
+    if (tool === "draw" || tool === "erase" || confirmClear || clearing || gesture.current || event.button !== 0 || !layer.current) return;
     event.preventDefault();
     event.stopPropagation();
+    setMode("image");
     setSelected(image.id);
-    gesture.current = { pointer: event.pointerId, origin: point(event), box: image.box, image, resize };
+    gesture.current = { pointer: event.pointerId, origin: point(event), originAngle: pointerAngle(event, image.box), original: image, image, action };
     layer.current.setPointerCapture(event.pointerId);
   }
 
@@ -189,12 +229,24 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
       const points = previous.length >= boardMaxPoints ? previous.filter((_, index) => index % 2 === 0) : previous;
       active.stroke = { ...active.stroke, points: [...points, next] };
       setDraft(active.stroke);
-    } else {
-      const [dx, dy] = [next[0] - active.origin[0], next[1] - active.origin[1]];
-      const box = active.resize ? resized(active.box, dx, dy) : placed(active.box, dx, dy);
-      active.image = { ...active.image, box };
-      setDraft(active.image);
+      return;
     }
+    const { original, action, origin, originAngle } = active;
+    const { box } = original;
+    const angle = original.angle ?? 0;
+    const [dx, dy] = [next[0] - origin[0], next[1] - origin[1]];
+    if (action === "rotate") {
+      active.image = { ...original, angle: normalAngle(angle + pointerAngle(event, box) - originAngle) };
+    } else if (action === "resize") {
+      const area = layer.current!.getBoundingClientRect();
+      const radians = angle * Math.PI / 180;
+      const x = dx * Math.cos(radians) + dy * Math.sin(radians) * area.height / area.width;
+      const y = dy * Math.cos(radians) - dx * Math.sin(radians) * area.width / area.height;
+      active.image = { ...original, box: resized(box, x, y) };
+    } else {
+      active.image = { ...original, box: placed(box, dx, dy) };
+    }
+    setDraft(active.image);
   }
 
   function finishGesture(event: PointerEvent) {
@@ -208,7 +260,8 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
     }
     const write = "stroke" in active
       ? save(active.stroke.id, "stroke", active.stroke)
-      : save(active.image.id, "move", { box: active.image.box });
+      : JSON.stringify(active.image) === JSON.stringify(active.original) ? Promise.resolve()
+      : save(active.image.id, "move", { box: active.image.box, ...(active.action === "rotate" ? { angle: active.image.angle } : {}) });
     void write.finally(() => setDraft((current) => current && current.id === ("stroke" in active ? active.stroke.id : active.image.id) ? null : current));
   }
 
@@ -238,36 +291,52 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
     if (shown) setMode("view");
   }
 
-  function imageKeys(event: KeyboardEvent, image: BoardImage) {
+  function imageKeys(event: KeyboardEvent, image: BoardImage, action: ImageAction) {
     const directions: Record<string, BoardPoint> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const delta = directions[event.key];
-    if (!delta || tool !== "image") return;
+    if (!delta || tool === "draw" || tool === "erase") return;
     event.preventDefault();
+    setMode("image");
+    setSelected(image.id);
     const [dx, dy] = delta;
-    const box = event.shiftKey ? resized(image.box, dx * 15, dy * 15) : placed(image.box, dx * 15, dy * 15);
-    void save(image.id, "move", { box });
+    const box = action === "resize" ? resized(image.box, dx * 15, dy * 15) : action === "move" ? placed(image.box, dx * 15, dy * 15) : image.box;
+    const rotation = action === "rotate" ? { angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) } : {};
+    void save(image.id, "move", { box, ...rotation });
   }
 
   const images = items.filter((item): item is BoardImage => item.kind === "image");
   const strokes = items.filter((item): item is BoardStroke => item.kind === "stroke");
   if (draft?.kind === "stroke" && !strokes.some((entry) => entry.id === draft.id)) strokes.push(draft);
-  const activeImage = images.find((entry) => entry.id === selected);
+  const editable = !confirmClear && !clearing && (tool === "view" || tool === "image");
 
-  return <>
+  return <section className="panel-card room-board-panel" aria-labelledby="room-board-heading" data-deposit-control>
+    <header className="rail-heading">
+      <div><PenLine size={18}/><h2 id="room-board-heading">Calque partagé</h2></div>
+      <button type="button" className="icon-btn open-room-board" title="Revenir à la playlist" aria-label="Revenir à la playlist" onClick={onClose}><X size={17}/></button>
+    </header>
+    <div className="room-board-workspace">
+    {!shown && <p className="room-board-hidden">Calque masqué</p>}
     <div ref={layer} className="room-board" data-tool={tool} data-deposit-control hidden={!shown}
       onPointerDown={startStroke} onPointerMove={updateGesture} onPointerUp={finishGesture}
       onPointerCancel={finishGesture} onLostPointerCapture={finishGesture}>
       {images.map((image) => {
-        const box = draft?.kind === "image" && draft.id === image.id ? draft.box : image.box;
-        return <div key={image.id} className="room-board-image" data-selected={tool === "image" && image.id === selected || undefined}
-          style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%` }}>
+        const { box, angle = 0 } = draft?.kind === "image" && draft.id === image.id ? draft : image;
+        const editing = editable && image.id === selected;
+        return <div key={image.id} className="room-board-image" data-board-image data-selected={editing || undefined}
+          style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%`, "--board-angle": `${angle}deg` } as CSSProperties}>
           <BoardRaster endpoint={endpoint} id={image.id} getToken={getToken}/>
-          {tool === "image" && <button type="button" className="room-board-grab" aria-label="Déplacer l’image"
-            onPointerDown={(event) => startImage(event, image, false)} onClick={() => setSelected(image.id)}
-            onKeyDown={(event) => imageKeys(event, image)}/>}
-          {tool === "image" && image.id === selected && <button type="button" className="room-board-resize"
-            aria-label="Redimensionner l’image" title="Fais glisser pour redimensionner"
-            onPointerDown={(event) => startImage(event, image, true)} onKeyDown={(event) => imageKeys(event, image)}/>}
+          {editable && <button type="button" className="room-board-grab" aria-label="Sélectionner ou déplacer l’image"
+            onPointerDown={(event) => startImage(event, image, "move")} onClick={() => setSelected(image.id)}
+            onKeyDown={(event) => imageKeys(event, image, "move")}/>}
+          {editing && <>
+            <button type="button" className="room-board-handle room-board-remove" aria-label="Supprimer l’image" title="Supprimer l’image"
+              onClick={() => { setSelected(""); void save(image.id, "remove"); }}><X size={14}/></button>
+            <button type="button" className="room-board-handle room-board-rotate" aria-label="Faire pivoter l’image" title="Fais glisser pour faire pivoter"
+              onPointerDown={(event) => startImage(event, image, "rotate")} onKeyDown={(event) => imageKeys(event, image, "rotate")}><RotateCw size={13}/></button>
+            <button type="button" className="room-board-handle room-board-resize"
+              aria-label="Redimensionner l’image" title="Fais glisser pour redimensionner"
+              onPointerDown={(event) => startImage(event, image, "resize")} onKeyDown={(event) => imageKeys(event, image, "resize")}><span aria-hidden="true">↘</span></button>
+          </>}
         </div>;
       })}
       <svg className="room-board-drawing" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
@@ -279,10 +348,17 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
         })}
       </svg>
     </div>
-    {controlsVisible && <div className="room-board-controls" data-deposit-control>
-      <button type="button" className="button secondary room-board-toggle" aria-expanded={open} title="Outils du calque"
-        onClick={() => { setOpen(!open); setMode("view"); }}><PenLine size={16}/> <span>Calque</span></button>
-      {open && <section className="room-board-menu" aria-label="Calque partagé">
+    {confirmClear && <div className="room-board-confirm" role="group" aria-label="Confirmer l’effacement du calque">
+      <p>Effacer tous les traits et les images pour tout le salon ?</p>
+      <div className="room-board-actions">
+        <button type="button" className="button secondary" disabled={clearing} onClick={() => setConfirmClear(false)}>Annuler</button>
+        <button type="button" className="button primary" disabled={clearing} onClick={() => void clearBoard()}>
+          {clearing ? "Effacement…" : "Tout effacer"}
+        </button>
+      </div>
+    </div>}
+    </div>
+    <div className="room-board-menu" aria-label="Outils du calque">
         <div className="room-board-actions">
           <button type="button" className="icon-btn" title={shown ? "Masquer le calque" : "Afficher le calque"}
             aria-label={shown ? "Masquer le calque" : "Afficher le calque"} aria-pressed={shown} onClick={toggleVisibility}>{shown ? <Eye size={16}/> : <EyeOff size={16}/>}</button>
@@ -295,8 +371,9 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
             onClick={() => setMode(tool === "image" ? "view" : "image")}><Move size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Ajouter une image au calque" title="Ajouter une image" disabled={!shown || loadingImage}
             onClick={() => input.current?.click()}><ImagePlus size={16}/></button>
-          <button type="button" className="icon-btn" aria-label="Fermer les outils du calque" title="Fermer"
-            onClick={() => { setOpen(false); setMode("view"); }}><X size={16}/></button>
+          <button type="button" className="icon-btn clear-room-board" aria-label="Tout effacer du calque" title="Tout effacer"
+            disabled={!items.length || clearing || confirmClear || loadingImage}
+            onClick={() => { if (!pending.current) setConfirmClear(true); }}><Trash2 size={16}/></button>
         </div>
         {tool === "draw" && <div className="room-board-actions">
           {boardColors.map((choice, index) => <button key={choice} type="button" className="room-board-color"
@@ -306,13 +383,10 @@ export function RoomBoard({ code, getToken, controlsVisible }: {
             <option value="2">Fin</option><option value="4">Moyen</option><option value="7">Épais</option>
           </select>
         </div>}
-        {tool === "image" && activeImage && <button type="button" className="button secondary"
-          onClick={() => { void save(activeImage.id, "remove"); setSelected(""); }}><Trash2 size={15}/> Supprimer l’image</button>}
         {loadingImage && <span role="status">Préparation de l’image…</span>}
         {error && <span role="alert">{error}</span>}
-      </section>}
-    </div>}
+    </div>
     <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
       onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void addImage(file); }}/>
-  </>;
+  </section>;
 }

@@ -6,7 +6,7 @@ export const boardColors = ["#dcff87", "#ffffff", "#ff8ac4", "#86dbff", "#ffb46f
 export type BoardPoint = [number, number];
 export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
-export type BoardImage = { id: string; kind: "image"; box: BoardBox };
+export type BoardImage = { id: string; kind: "image"; box: BoardBox; angle?: number };
 export type BoardItem = BoardStroke | BoardImage;
 
 export function readBoardBox(input: unknown): BoardBox | null {

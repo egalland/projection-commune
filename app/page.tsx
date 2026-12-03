@@ -2,7 +2,7 @@
 
 import {
   ArrowUp, ArrowDown, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
-  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, Play, Plus, Puzzle,
+  Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, PenLine, Play, Plus, Puzzle,
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -82,6 +82,7 @@ export default function Page() {
   const cinema = useCinema({ dialogOpen: Boolean(dialog) });
   const [cinemaChat, setCinemaChat] = useState(true);
   const [cinemaQueue, setCinemaQueue] = useState(true);
+  const [boardRoom, setBoardRoom] = useState<string | null>(null);
   const [cinemaAdd, setCinemaAdd] = useState(false);
   const [cinemaControls, setCinemaControls] = useState(true);
   const { dock, awake: dockAwake } = useCinemaDock(cinema.surface, cinema.active, cinema.active && !cinemaControls);
@@ -163,7 +164,7 @@ export default function Page() {
     const bounds = row.getBoundingClientRect();
     if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
     else if (bounds.bottom > viewport.bottom) list.scrollTop += Math.min(bounds.top - viewport.top, bounds.bottom - viewport.bottom);
-  }, [room?.code, current?.key, cinema.active, cinemaQueue, cinemaControls]);
+  }, [room?.code, current?.key, cinema.active, cinemaQueue, cinemaControls, boardRoom]);
 
   useEffect(() => {
     if (!room?.code || !state) return;
@@ -615,6 +616,8 @@ export default function Page() {
     } else document.getElementById("video-url")?.focus();
   }
 
+  const showBoard = Boolean(room && boardRoom === room.code && !cinema.active);
+
   function toggleCinema() {
     setCinemaControls(true);
     setCinemaAdd(false);
@@ -663,13 +666,15 @@ export default function Page() {
             title="Afficher ou masquer la discussion" onClick={() => setCinemaChat(!cinemaChat)}><MessageCircle size={17}/> <span>Chat</span></button>
           <button type="button" className="button secondary" aria-pressed={cinemaQueue} aria-controls="cinema-queue"
             title="Afficher ou masquer la playlist" onClick={() => setCinemaQueue(!cinemaQueue)}><ListMusic size={17}/> <span>Playlist</span></button>
+          {room && <button type="button" className="button secondary" title="Quitter le plein écran et ouvrir le calque"
+            onClick={() => { setBoardRoom(room.code); toggleCinema(); }}><PenLine size={17}/> <span>Calque</span></button>}
           <button type="button" className="button secondary" aria-expanded={cinemaAdd} aria-controls="cinema-add"
             title="Afficher les outils d’ajout de vidéos" onClick={() => setCinemaAdd(!cinemaAdd)}><Plus size={17}/> <span>Ajouter</span></button>
           <button type="button" className="button secondary" aria-label="Masquer l’interface" title="Masquer l’interface"
             onClick={() => setCinemaControls(false)}><EyeOff size={17}/></button>
         </nav>}
 
-        <div className="layout">
+        <div className="layout" data-board-open={showBoard || undefined}>
           <div className="main-column">
             <section className="player-card" aria-label="Lecteur du salon">
               <div className="stage-slot" data-embedded-controls={embeddedControls || undefined}
@@ -712,7 +717,6 @@ export default function Page() {
                   </div>
                 </div>}
                 {current && <RoomVideoEffectTarget/>}
-                {room && <RoomBoard key={room.code} code={room.code} getToken={getToken} controlsVisible={!cinema.active || cinemaControls}/>}
               </div></div>
 
               {cinema.active && <div className="cinema-captions" ref={setCinemaCaptions}/>}
@@ -819,10 +823,13 @@ export default function Page() {
             </form>
           </div>
 
-          <aside className="side" aria-label="Playlist et discussion">
-            <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
+          <aside className="side" aria-label="Playlist, calque et discussion">
+            {room && showBoard ? <RoomBoard key={room.code} code={room.code} getToken={getToken}
+              onClose={() => setBoardRoom(null)}/> : <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
               open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
                 <span className="rail-count">{playlistEntries.length}</span>
+                {room && !cinema.active && <button type="button" className="icon-btn open-room-board"
+                  title="Ouvrir le calque" aria-label="Ouvrir le calque" onClick={() => setBoardRoom(room.code)}><PenLine size={17}/></button>}
                 <a className="icon-btn" href="/extension-projection-commune.zip" download
                   title="Télécharger l’extension YouTube" aria-label="Télécharger l’extension YouTube"><Puzzle size={17}/></a>
                 <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
@@ -849,7 +856,7 @@ export default function Page() {
                   </li>;
                 })}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo dans la playlist</b></div>}
               </div>
-            </CinemaPanel>
+            </CinemaPanel>}
             <CinemaPanel name="chat" title="Discussion" icon={<MessageCircle size={18}/>} active={cinema.active}
               open={cinemaChat} onClose={() => setCinemaChat(false)}
               actions={room && <span className="rail-status">{room.people.length} en ligne</span>}>
