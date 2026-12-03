@@ -78,7 +78,7 @@ export const effects = sqliteTable("room_effects", {
 export const boardItems = sqliteTable("room_board_items", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   id: text().notNull(),
-  kind: text().$type<"stroke" | "erase" | "image">().notNull(),
+  kind: text().$type<"stroke" | "erase" | "image" | "undone">().notNull(),
   createdAt: integer("created_at").notNull(),
   data: text().notNull(),
   image: text(),

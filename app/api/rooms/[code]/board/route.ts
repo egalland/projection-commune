@@ -12,6 +12,15 @@ const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const dialect = new SQLiteSyncDialect();
 const versionFields = { generation: rooms.boardGeneration, revision: rooms.boardRevision, fullRevision: rooms.boardFullRevision };
 const boardFields = { data: boardItems.data, at: boardItems.createdAt };
+const gestureId = sql`coalesce(json_extract("data", '$.gesture'), "id")`;
+const undoRetention = 15 * 60 * 1000;
+
+function boardBatch(db: ReturnType<typeof getDb>, statements: SQL[]) {
+  return db.$client.batch(statements.map((statement) => {
+    const query = dialect.sqlToQuery(statement);
+    return db.$client.prepare(query.sql).bind(...query.params);
+  }));
+}
 function unpack(row: { data: string; at: number }): BoardItem {
   return { ...JSON.parse(row.data), at: row.at } as BoardItem;
 }
@@ -59,7 +68,7 @@ export async function GET(request: Request, { params }: Context) {
     if (live && since === version.revision) return new Response(null, { status: 204, headers });
     const [clocks, rows] = await db.batch([
       db.select(versionFields).from(rooms).where(eq(rooms.code, code)),
-      db.select(boardFields).from(boardItems).where(and(eq(boardItems.code, code),
+      db.select(boardFields).from(boardItems).where(and(eq(boardItems.code, code), sql`${boardItems.kind} != 'undone'`,
         sql`(${boardItems.revision} > ${since} OR EXISTS (
           SELECT 1 FROM ${rooms} WHERE ${rooms.code} = ${code} AND ${rooms.boardFullRevision} > ${since}
         ))`)).orderBy(asc(boardItems.createdAt), asc(boardItems.id)),
@@ -96,6 +105,29 @@ export async function POST(request: Request, { params }: Context) {
       return Response.json(null, { headers: { ...headers, "X-Board-Generation": String(changed[0].generation),
         "X-Board-Revision": String(changed[0].revision) } });
     }
+    if (action === "undo") {
+      const ownedInk = sql`"code" = ${code} AND "writer" = ${token} AND "kind" IN ('stroke', 'erase')`;
+      const [removed, clockResult] = await boardBatch(db, [
+        sql`WITH last AS MATERIALIZED (
+          SELECT ${gestureId} AS "gesture" FROM ${boardItems} WHERE ${ownedInk}
+          ORDER BY "created_at" DESC, "revision" DESC LIMIT 1
+        )
+        UPDATE ${boardItems} SET "kind" = 'undone', "created_at" = ${now},
+          "data" = json_object('gesture', ${gestureId})
+        WHERE ${ownedInk} AND ${validGeneration} AND ${gestureId} = (SELECT "gesture" FROM last)
+        RETURNING "id"`,
+        sql`UPDATE ${rooms} SET "board_revision" = ${rooms.boardRevision} + 1,
+          "board_full_revision" = ${rooms.boardRevision} + 1,
+          "active_at" = max(coalesce(${rooms.activeAt}, 0), ${now}) WHERE ${roomScope}
+          RETURNING "board_revision" AS "revision"`,
+        sql`DELETE FROM ${boardItems} WHERE "code" = ${code} AND "kind" = 'undone'
+          AND "created_at" < ${now - undoRetention} AND ${validGeneration}`,
+      ]);
+      const clock = clockResult.results[0] as { revision: number } | undefined;
+      if (!clock) throw resetError();
+      const undone = (removed.results as { id: string }[]).map((mark) => mark.id);
+      return Response.json(undone, { headers: { ...headers, "X-Board-Revision": String(clock.revision) } });
+    }
     if (typeof id !== "string" || !idPattern.test(id)) throw new RequestError(400, "Objet du calque invalide.");
     const scope = and(eq(boardItems.code, code), eq(boardItems.id, id));
     const nextRevision = sql`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
@@ -114,6 +146,7 @@ export async function POST(request: Request, { params }: Context) {
       mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision} WHERE ${scope} AND "kind" = 'image' AND ${validGeneration}`;
     } else {
       let image: string | null = null;
+      let allowed = validGeneration;
       let item: BoardItem;
       if (action === "image") {
         const box = readBoardBox(input.box);
@@ -121,16 +154,22 @@ export async function POST(request: Request, { params }: Context) {
         image = readImage(input.image);
         item = { id, kind: "image", box };
       } else if (action === "stroke" || action === "erase") {
-        const { points, color, width } = input;
+        const { points, color, width, gesture } = input;
         if (!Array.isArray(points) || !points.length || points.length > boardMaxPoints
           || !points.every((point) => Array.isArray(point) && point.length === 2
             && point.every((coord) => Number.isInteger(coord) && coord >= 0 && coord <= boardScale))
           || (action === "stroke" && (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)))
-          || typeof width !== "number" || !Number.isInteger(width) || width < 2 || width > 64) {
+          || typeof width !== "number" || !Number.isInteger(width) || width < 2 || width > 64
+          || (gesture !== undefined && (typeof gesture !== "string" || !idPattern.test(gesture)))) {
           throw new RequestError(400, "Trait invalide.");
         }
-        item = action === "erase" ? { id, kind: action, points, width }
-          : { id, kind: action, points, width, color: color as string };
+        const group = typeof gesture === "string" ? { gesture } : {};
+        item = action === "erase" ? { id, kind: action, points, width, ...group }
+          : { id, kind: action, points, width, color: color as string, ...group };
+        allowed = sql`${validGeneration} AND NOT EXISTS (
+          SELECT 1 FROM ${boardItems} WHERE "code" = ${code} AND "writer" = ${token} AND "kind" = 'undone'
+            AND ${gestureId} = ${group.gesture ?? id}
+        )`;
       } else throw new RequestError(400, "Action du calque inconnue.");
       const limit = item.kind === "image" ? 20 : 600;
       const underLimit = item.kind === "image"
@@ -138,7 +177,7 @@ export async function POST(request: Request, { params }: Context) {
         : sql`"kind" IN ('stroke', 'erase')`;
       mutation = sql`INSERT INTO ${boardItems} ("code", "id", "kind", "created_at", "data", "image", "writer", "revision")
         SELECT ${code}, ${id}, ${item.kind}, ${now}, ${JSON.stringify(item)}, ${image}, ${token}, ${nextRevision}
-        WHERE ${validGeneration} AND (
+        WHERE ${allowed} AND (
           EXISTS (SELECT 1 FROM ${boardItems} WHERE ${scope}) OR
           (SELECT COUNT(*) FROM ${boardItems} WHERE "code" = ${code} AND ${underLimit}) < ${limit}
         )
@@ -146,23 +185,21 @@ export async function POST(request: Request, { params }: Context) {
         WHERE "writer" = excluded."writer" AND "kind" = excluded."kind" AND "kind" != 'image'`;
     }
     const fullRevision = action === "remove" ? sql`${rooms.boardRevision} + 1` : sql`${rooms.boardFullRevision}`;
-    const [mutated, clockResult, itemResult] = await db.$client.batch([
+    const [mutated, clockResult, itemResult] = await boardBatch(db, [
       mutation,
       sql`UPDATE ${rooms} SET "board_revision" = ${rooms.boardRevision} + 1, "board_full_revision" = ${fullRevision},
         "active_at" = max(coalesce(${rooms.activeAt}, 0), ${now}) WHERE ${roomScope}
         RETURNING "board_generation" AS "generation", "board_revision" AS "revision"`,
-      sql`SELECT "data", "created_at" AS "at" FROM ${boardItems} WHERE ${scope}`,
-    ].map((statement) => {
-      const query = dialect.sqlToQuery(statement);
-      return db.$client.prepare(query.sql).bind(...query.params);
-    }));
+      sql`SELECT "data", "kind", "created_at" AS "at" FROM ${boardItems} WHERE ${scope}`,
+    ]);
     const changed = clockResult.results as { generation: number; revision: number }[];
-    const row = itemResult.results as { data: string; at: number }[];
+    const row = itemResult.results as { data: string; kind: string; at: number }[];
     if (!changed.length) throw resetError();
     if (action !== "remove" && !row.length) {
       if (action === "move") throw new RequestError(404, "Cette image a été retirée.");
       throw new RequestError(409, "Le calque est plein.");
     }
+    if (row[0]?.kind === "undone") throw new RequestError(409, "Ce geste a été annulé.");
     if (action === "move" && !mutated.meta.changes) throw new RequestError(404, "Cette image a été retirée.");
     return Response.json(action === "remove" ? null : unpack(row[0]), {
       headers: { ...headers, "X-Board-Generation": String(changed[0].generation), "X-Board-Revision": String(changed[0].revision) },

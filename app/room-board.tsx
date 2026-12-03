@@ -1,14 +1,14 @@
 "use client";
 
-import { Eye, EyeOff, Eraser, ImagePlus, Move, Pencil, Pipette, RotateCw, Trash2, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Eye, EyeOff, Eraser, ImagePlus, Move, Pencil, Pipette, RotateCw, Trash2, Undo2, X } from "lucide-react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { boardColors, boardImageBytes, boardMaxPoints, boardScale,
   type BoardBox, type BoardImage, type BoardInk, type BoardItem, type BoardPoint, type BoardSnapshot } from "@/lib/room-board";
 
 type Mode = "view" | "draw" | "image" | "erase";
 type ImageAction = "move" | "resize" | "rotate";
 type Gesture = { pointer: number; generation: number } & (
-  { ink: BoardInk } |
+  { ink: BoardInk; group: string } |
   { origin: BoardPoint; originAngle: number; original: BoardImage; image: BoardImage; action: ImageAction; changed?: boolean }
 );
 type LiveWrite = { id: string; action: string; data: Record<string, unknown>; generation: number; final: boolean };
@@ -146,6 +146,8 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   const latestWrite = useRef(-1);
   const writes = useRef(new Map<string, LiveWrite>());
   const sendingLive = useRef(false);
+  const liveIdle = useRef<(() => void) | null>(null);
+  const undoBusy = useRef(false);
   const liveTimer = useRef<number | null>(null);
   const stopped = useRef(false);
   const lastSent = useRef(0);
@@ -188,7 +190,23 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   const [error, setError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
-  const tool = open && shown && ready && !confirmClear && !clearing ? mode : "view";
+  const [undoing, setUndoing] = useState(false);
+  const [undoMessage, setUndoMessage] = useState("");
+  const tool = open && shown && ready && !confirmClear && !clearing && !undoing ? mode : "view";
+  const requestUndo = useEffectEvent(() => { void undoBoard(); });
+
+  useEffect(() => {
+    if (!open || !shown) return;
+    function keyboardUndo(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey
+        || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+      event.preventDefault();
+      if (!event.repeat) requestUndo();
+    }
+    document.addEventListener("keydown", keyboardUndo);
+    return () => document.removeEventListener("keydown", keyboardUndo);
+  }, [open, shown]);
   const eraserWidth = Math.max(12, width * 5);
 
   useEffect(() => {
@@ -198,6 +216,8 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
       if (liveTimer.current !== null) window.clearTimeout(liveTimer.current);
       liveTimer.current = null;
       writes.current.clear();
+      liveIdle.current?.();
+      liveIdle.current = null;
     };
   }, []);
 
@@ -288,7 +308,7 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
         const result = await response.json<{ error?: string }>().catch(() => null);
         throw new Error(result?.error || "Impossible d’enregistrer le calque.");
       }
-      const item = await response.json<BoardItem | null>();
+      const payload = await response.json<BoardItem | string[] | null>();
       const revision = Number(response.headers.get("X-Board-Revision") ?? -1);
       if (generation !== clock.current.generation || revision >= 0 && revision < Math.max(clock.current.revision, latestWrite.current)) return true;
       if (action === "clear") {
@@ -298,8 +318,14 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
       }
       latestWrite.current = Math.max(latestWrite.current, revision);
       setError("");
-      setItems((previous) => action === "clear" ? [] : item
-        ? mergeItems(previous, [item]) : previous.filter((entry) => entry.id !== id));
+      if (Array.isArray(payload)) {
+        const removed = new Set(payload);
+        setItems((previous) => previous.filter((entry) => !removed.has(entry.id)));
+        setUndoMessage(removed.size ? "Dernier geste annulé." : "Aucun geste à annuler.");
+      } else {
+        setItems((previous) => action === "clear" ? [] : payload
+          ? mergeItems(previous, [payload]) : previous.filter((entry) => entry.id !== id));
+      }
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Impossible d’enregistrer le calque.");
@@ -308,11 +334,19 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   }
 
   function flushLive() {
-    if (stopped.current || sendingLive.current || liveTimer.current !== null || !writes.current.size) return;
+    if (stopped.current || sendingLive.current || liveTimer.current !== null) return;
+    if (!writes.current.size) {
+      liveIdle.current?.();
+      liveIdle.current = null;
+      return;
+    }
     liveTimer.current = window.setTimeout(() => {
       liveTimer.current = null;
       const next = writes.current.values().next().value;
-      if (!next || stopped.current) return;
+      if (!next || stopped.current) {
+        flushLive();
+        return;
+      }
       writes.current.delete(next.id);
       sendingLive.current = true;
       lastSent.current = performance.now();
@@ -328,14 +362,40 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
     const item = "ink" in active ? active.ink : active.image;
     const update: LiveWrite = {
       id: item.id, action: item.kind === "image" ? "move" : item.kind, generation: active.generation, final,
-      data: "ink" in active ? active.ink : { box: active.image.box, ...(active.action === "rotate" ? { angle: active.image.angle } : {}) },
+      data: "ink" in active ? { ...active.ink, gesture: active.group } : { box: active.image.box, ...(active.action === "rotate" ? { angle: active.image.angle } : {}) },
     };
     writes.current.set(item.id, update);
     flushLive();
   }
 
+  async function undoBoard() {
+    if (!open || !shown || !ready || confirmClear || clearing || undoBusy.current) return;
+    undoBusy.current = true;
+    setUndoing(true);
+    setUndoMessage("");
+    const generation = clock.current.generation;
+    try {
+      const active = gesture.current;
+      if (active && "ink" in active) {
+        gesture.current = null;
+        publishGesture(active, true);
+      }
+      if (sendingLive.current || liveTimer.current !== null || writes.current.size) {
+        await new Promise<void>((resolve) => {
+          liveIdle.current = resolve;
+          flushLive();
+        });
+      }
+      if (!stopped.current) await save("", "undo", {}, generation);
+    } finally {
+      undoBusy.current = false;
+      if (!stopped.current) setUndoing(false);
+    }
+  }
+
   async function clearBoard() {
-    if (clearing) return;
+    if (clearing || undoBusy.current) return;
+    setUndoMessage("");
     setClearing(true);
     if (await save("", "clear")) {
       setSelected("");
@@ -371,12 +431,13 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   }
 
   function startStroke(event: PointerEvent<HTMLDivElement>) {
-    if ((tool !== "draw" && tool !== "erase") || gesture.current || event.button !== 0 || !layer.current) return;
+    if ((tool !== "draw" && tool !== "erase") || gesture.current || undoBusy.current || event.button !== 0 || !layer.current) return;
     const id = crypto.randomUUID();
     const points = [point(event)];
     const ink: BoardInk = tool === "erase" ? { id, kind: "erase", points, width: eraserWidth }
       : { id, kind: "stroke", points, color, width };
-    const active: Gesture = { pointer: event.pointerId, generation: clock.current.generation, ink };
+    const active: Gesture = { pointer: event.pointerId, generation: clock.current.generation, ink, group: id };
+    setUndoMessage("");
     gesture.current = active;
     layer.current.setPointerCapture(event.pointerId);
     setDraft(ink);
@@ -384,7 +445,7 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
   }
 
   function startImage(event: PointerEvent, image: BoardImage, action: ImageAction) {
-    if (tool === "draw" || tool === "erase" || confirmClear || clearing || gesture.current || event.button !== 0 || !layer.current) return;
+    if (tool === "draw" || tool === "erase" || confirmClear || clearing || gesture.current || undoBusy.current || event.button !== 0 || !layer.current) return;
     event.preventDefault();
     event.stopPropagation();
     setMode("image");
@@ -489,7 +550,7 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
     if (index >= 0) ink[index] = draft;
     else ink.push(draft);
   }
-  const editable = open && ready && !confirmClear && !clearing && (tool === "view" || tool === "image");
+  const editable = open && ready && !confirmClear && !clearing && !undoing && (tool === "view" || tool === "image");
 
   return <>
     <div ref={layer} className="room-board" data-tool={tool} data-deposit-control hidden={!shown}
@@ -543,8 +604,11 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
             onClick={() => setMode(tool === "image" ? "view" : "image")}><Move size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Ajouter une image au calque" title="Ajouter une image" disabled={!shown || !ready || loadingImage || confirmClear}
             onClick={() => input.current?.click()}><ImagePlus size={16}/></button>
+          <button type="button" className="icon-btn" aria-label="Annuler le dernier geste" title="Annuler · Ctrl+Z ou ⌘Z"
+            aria-keyshortcuts="Control+Z Meta+Z" disabled={!ready || !shown || clearing || confirmClear || undoing}
+            onClick={() => void undoBoard()}><Undo2 size={16}/></button>
           <button type="button" className="icon-btn clear-room-board" aria-label="Tout effacer du calque" title="Tout effacer"
-            disabled={!ready || (!items.length && !draft) || clearing || confirmClear}
+            disabled={!ready || (!items.length && !draft) || clearing || confirmClear || undoing}
             onClick={() => setConfirmClear(true)}><Trash2 size={16}/></button>
         </div>
         {(tool === "draw" || tool === "erase") && <div className="room-board-actions">
@@ -562,6 +626,7 @@ export function RoomBoard({ code, getToken, anchor, open, onClose }: {
         </div>}
         {loadingImage && <span role="status">Préparation de l’image…</span>}
         {error && <span role="alert">{error}</span>}
+        {undoMessage && <span role="status">{undoMessage}</span>}
     </section>}
     <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden
       onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void addImage(file); }}/>

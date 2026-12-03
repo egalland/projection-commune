@@ -24,7 +24,7 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 ## Dessiner dans le salon
 
-Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les gestes sont visibles en direct dans le salon. Chacun peut masquer le calque pour lui-même. **Tout effacer** remet le calque partagé à zéro après confirmation.
+Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les gestes sont visibles en direct dans le salon. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
 
 ## Partager un film avec VLC direct
 
