@@ -75,3 +75,8 @@ a { color: var(--accent); }
 .row-actions button { min-width: 29px; padding: 4px 5px; }
 #status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }
 #status[data-error] { color: #ffb4c8; }
+
+.update { display: grid; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.update-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#update-available { display: grid; justify-items: start; gap: 7px; }
+#download-update { font-weight: 700; }

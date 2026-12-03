@@ -6,6 +6,7 @@
   <title>La commune</title>
   <link rel="stylesheet" href="popup.css">
   <script type="module" src="popup.js"></script>
+  <script type="module" src="update.js"></script>
 </head>
 <body>
   <header class="masthead">
@@ -34,5 +35,17 @@
     </section>
     <p id="status" role="status" aria-live="polite"></p>
   </main>
+  <footer class="update" aria-label="Mise à jour de l’extension">
+    <div class="update-row">
+      <span id="extension-version"></span>
+      <button id="check-update" class="quiet" type="button">Vérifier la mise à jour</button>
+    </div>
+    <p id="update-status" role="status" hidden></p>
+    <div id="update-available" hidden>
+      <a id="download-update" target="_blank" rel="noopener">Télécharger la mise à jour</a>
+      <p>Décompresse le ZIP dans le dossier actuel de l’extension, puis recharge-la et actualise YouTube.</p>
+      <button id="reload-extension" class="quiet" type="button">Recharger l’extension</button>
+    </div>
+  </footer>
 </body>
 </html>

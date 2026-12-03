@@ -12,3 +12,9 @@ Une coche signale toute vidéo déjà présente dans la playlist du salon, quell
 Chaque participant associe son extension au même salon. Les ajouts n’interrompent pas la lecture en cours. Les modifications de la playlist sont visibles dans le salon et dans l’extension. Lorsqu’on retire le titre en cours, le lecteur sélectionne le suivant s’il existe.
 
 Les nouveaux titres sont marqués **Extension**, **Ajout dans le salon** ou **Playlist YouTube** selon leur provenance.
+
+## Mettre à jour l’extension
+
+La version installée apparaît en bas du panneau. L’extension vérifie à l’ouverture si le site propose une version plus récente. Tu peux aussi cliquer sur **Vérifier la mise à jour**.
+
+Quand une mise à jour est proposée, télécharge le ZIP et décompresse-le dans le dossier déjà chargé dans ton navigateur, en remplaçant les fichiers. Clique sur **Recharger l’extension**, puis actualise YouTube. L’association au salon est conservée.
