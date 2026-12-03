@@ -57,6 +57,13 @@
       "when": 1796244952240,
       "tag": "0007_cursor_size",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796322970003,
+      "tag": "0008_room_board",
+      "breakpoints": true
     }
   ]
 }

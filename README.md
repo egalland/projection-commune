@@ -18,7 +18,13 @@ Le mode plein écran garde les commandes et les panneaux de playlist et de discu
 2. Associe l’extension au salon avec son lien d’invitation ou son code.
 3. Clique sur le **+** d’une miniature YouTube ou de son aperçu pour ajouter la vidéo sans l’ouvrir. Le bouton est également disponible sur la page de lecture.
 
+Le bouton affiche une coche sur les vidéos déjà présentes, même ajoutées depuis le salon. Reclique sur la coche pour retirer une vidéo.
+
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
+
+## Dessiner sur la vidéo
+
+Ouvre **Calque** dans le lecteur du salon. Trace au crayon, efface un trait avec la gomme ou ajoute une image. Avec l’outil de déplacement, fais glisser une image et utilise la poignée dans son angle pour la redimensionner. Les traits et les images restent enregistrés dans le salon. Chacun peut masquer le calque pour lui-même.
 
 ## Partager un film avec VLC direct
 

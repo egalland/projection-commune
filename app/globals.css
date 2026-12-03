@@ -1003,3 +1003,33 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 @media (prefers-reduced-motion: reduce) {
   .visual-effect::before { display: none; }
 }
+
+.room-board { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.room-board[hidden] { display: none; }
+.room-board[data-tool="draw"], .room-board[data-tool="erase"], .room-board[data-tool="image"] {
+  pointer-events: auto; touch-action: none;
+}
+.room-board[data-tool="draw"], .room-board[data-tool="erase"] { cursor: crosshair; }
+.room-board-image { position: absolute; }
+.room-board-image[data-selected] { outline: 2px solid #dcff87; }
+.room-board-image img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.room-board-drawing { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.room-board[data-tool="erase"] .room-board-drawing polyline { pointer-events: stroke; }
+.room-board[data-tool="erase"] .room-board-drawing polyline:hover { opacity: .55; }
+.room-board-grab, .room-board-resize { position: absolute; padding: 0; border: 0; }
+.room-board-grab { inset: 0; background: transparent; cursor: grab; }
+.room-board-resize {
+  right: 0; bottom: 0; width: 20px; height: 20px; border: 1px solid #17200d;
+  border-radius: 4px 0 0 0; background: #dcff87; cursor: nwse-resize;
+}
+.room-board-controls { position: absolute; z-index: 6; top: 8px; right: 8px; display: grid; justify-items: end; gap: 5px; }
+.room-board-controls .room-board-toggle { min-height: 31px; padding: 4px 8px; font-size: 13px; background: #1c2036ee; }
+.room-board-menu {
+  display: grid; gap: 6px; padding: 6px; border-radius: 10px; border: 1px solid #5b6285;
+  background: #131626f2; color: #f0f3ff; font-size: 13px; box-shadow: 0 8px 24px #0007;
+}
+.room-board-actions { display: flex; gap: 4px; align-items: center; }
+.room-board-menu .icon-btn { width: 32px; min-height: 32px; padding: 4px; }
+.room-board-menu button[aria-pressed="true"], .room-board-color[aria-pressed="true"] { outline: 1px solid #dcff87; outline-offset: -1px; }
+.room-board-color { width: 21px; height: 21px; border: 2px solid #131626; border-radius: 50%; padding: 0; }
+.room-board-menu select { min-height: 27px; padding: 0 4px; }

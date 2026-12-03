@@ -71,3 +71,15 @@ export const effects = sqliteTable("room_effects", {
   x: integer().notNull(),
   y: integer().notNull(),
 }, (table) => [index("room_effects_recent").on(table.code, table.at)]);
+
+export const boardItems = sqliteTable("room_board_items", {
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  id: text().notNull(),
+  kind: text().$type<"stroke" | "image">().notNull(),
+  createdAt: integer("created_at").notNull(),
+  data: text().notNull(),
+  image: text(),
+}, (table) => [
+  primaryKey({ columns: [table.code, table.id] }),
+  index("room_board_items_kind").on(table.code, table.kind),
+]);

@@ -16,6 +16,7 @@ import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubePointerSurface } from "./room-surface";
+import { RoomBoard } from "./room-board";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 
@@ -711,6 +712,7 @@ export default function Page() {
                   </div>
                 </div>}
                 {current && <RoomVideoEffectTarget/>}
+                {room && <RoomBoard key={room.code} code={room.code} getToken={getToken} controlsVisible={!cinema.active || cinemaControls}/>}
               </div></div>
 
               {cinema.active && <div className="cinema-captions" ref={setCinemaCaptions}/>}
