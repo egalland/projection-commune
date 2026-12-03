@@ -57,18 +57,27 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
   return { snapshot, offset: snapshot.now - (start + end) / 2, roundTrip: end - start };
 }
 
-function Thumb({ clip }: { clip: Clip }) {
-  if (clip.file || clip.direct) return <div className="thumb" aria-hidden="true"><Film size={18}/></div>;
-  return <div className="thumb"><Play size={18}/><img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }}/></div>;
+function Thumb({ clip, playable = false }: { clip: Clip; playable?: boolean }) {
+  const local = clip.file || clip.direct;
+  return <span className="thumb" aria-hidden="true">
+    {!playable && (local ? <Film size={18}/> : <Play size={18}/>)}
+    {!local && <img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy"
+      onError={(event) => { event.currentTarget.hidden = true; }}/>}
+    {playable && <span className="thumb-play"><Play size={12} fill="currentColor"/></span>}
+  </span>;
+}
+
+function clipLabel(clip: Clip) {
+  return clip.title?.trim() || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
 }
 
 function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
-  const title = clip.title?.trim() || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
+  const title = clipLabel(clip);
   const source = clip.source ?? (clip.file || clip.direct ? "salon" : undefined);
-  return <div className="clip-copy"><b title={title}>{title}</b><div className="clip-meta">
+  return <span className="clip-copy"><b title={title}>{title}</b><span className="clip-meta">
     {source && <span className="clip-source" data-clip-source={source}>{clipSources[source]}</span>}
     <small>{current ? "En cours de lecture" : clip.by}</small>
-  </div></div>;
+  </span></span>;
 }
 
 export default function Page() {
@@ -862,13 +871,18 @@ export default function Page() {
               <div className="panel-content">
                 {playlistEntries.length ? <ol className="clip-list" ref={playlistList}>{playlistEntries.map((clip, index) => {
                   const active = clip.key === current?.key;
-                  return <li className={active ? "queue-clip queue-current" : "queue-clip"} ref={active ? activePlaylistRow : undefined} aria-current={active || undefined} key={clip.key}>
-                    <Thumb clip={clip}/><ClipTitle clip={clip} current={active}/>
+                  const playable = canControl && !active;
+                  const entry = <><Thumb clip={clip} playable={playable}/><ClipTitle clip={clip} current={active}/></>;
+                  return <li className={active ? "queue-clip playlist-item queue-current" : "queue-clip playlist-item"}
+                    ref={active ? activePlaylistRow : undefined} aria-current={active || undefined} key={clip.key}>
+                    {canControl ? <button type="button" className="clip-launch"
+                      aria-label={playable ? `Lire « ${clipLabel(clip)} »` : undefined}
+                      aria-disabled={active || undefined} tabIndex={active ? -1 : undefined}
+                      onClick={() => { if (playable) void send({ action: "take", key: clip.key }); }}>{entry}</button>
+                      : <div className="clip-launch">{entry}</div>}
                     <div className="clip-actions">
                       <button className="icon-btn" aria-pressed={room?.voted.includes(clip.key)} title="Voter pour cette vidéo" onClick={() => void send({ action: "vote", key: clip.key })}><ThumbsUp size={15}/><span>{clip.votes.length}</span></button>
                       {canControl && <>
-                        <button className="icon-btn" title="Lire maintenant" aria-label="Lire maintenant" disabled={active}
-                          onClick={() => void send({ action: "take", key: clip.key })}><Play size={15}/></button>
                         <button className="icon-btn" title="Monter la vidéo" aria-label="Monter la vidéo" disabled={index === 0}
                           onClick={() => void send({ action: "reorder", key: clip.key, direction: -1 })}><ArrowUp size={15}/></button>
                         <button className="icon-btn" title="Descendre la vidéo" aria-label="Descendre la vidéo" disabled={index === playlistEntries.length - 1}

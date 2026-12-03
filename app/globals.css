@@ -231,6 +231,21 @@ input::placeholder { color: #9690a5; }
 .clip-list { padding: 0; margin: 11px 0; display: grid; list-style: none; max-height: 420px; overflow: auto; }
 .queue-clip { display: grid; grid-template-columns: 67px 1fr auto; align-items: center; gap: 9px; padding: 8px 0 8px 6px; border-top: 1px solid var(--border); min-width: 0; }
 .queue-clip:first-child { border-top: 0; }
+.queue-clip.playlist-item { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+.clip-launch {
+  display: grid; grid-template-columns: 67px minmax(0, 1fr); align-items: center; gap: 9px;
+  min-width: 0; min-height: 42px; align-self: stretch; padding: 3px 4px; border-radius: 6px;
+}
+button.clip-launch { border: 0; background: transparent; color: inherit; text-align: start; }
+button.clip-launch[aria-disabled="true"] { cursor: default; }
+button.clip-launch:not([aria-disabled]):hover, button.clip-launch:not([aria-disabled]):focus-visible { background: #2b3348; }
+button.clip-launch:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+button.clip-launch:not([aria-disabled]):hover .clip-copy b, button.clip-launch:not([aria-disabled]):focus-visible .clip-copy b { color: var(--lime); }
+.thumb-play {
+  display: grid; place-items: center; position: relative; z-index: 1;
+  width: 23px; height: 23px; color: #fff; background: #171a29d9; border-radius: 50%;
+}
+.clip-launch:hover .thumb-play, .clip-launch:focus-visible .thumb-play { color: #1b2612; background: var(--lime); }
 .queue-current {
   background: linear-gradient(90deg, #353f31, #252b2b);
   border-radius: 6px; box-shadow: inset 3px 0 var(--lime);
@@ -994,6 +1009,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   .screen-app[data-cinema="true"] .rail-heading > div:first-child > svg { display: none; }
   .screen-app[data-cinema="true"] .queue-clip { grid-template-columns: minmax(0,1fr) auto; gap: 4px; }
   .screen-app[data-cinema="true"] .queue-clip .thumb { display: none; }
+  .screen-app[data-cinema="true"] .clip-launch { grid-template-columns: minmax(0, 1fr); }
   .screen-app[data-cinema="true"] .clip-actions .icon-btn { width: 25px; }
 }
 @media (max-width: 520px) {
