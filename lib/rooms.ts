@@ -64,6 +64,10 @@ async function roomRow(code: string) {
   return row;
 }
 
+function youtubeClip(clip: Clip) {
+  return !clip.file && !clip.direct;
+}
+
 function parseState(raw: string): Salon {
   const state: Salon = JSON.parse(raw);
   state.playback.rate ??= 1;
@@ -77,7 +81,19 @@ function parseState(raw: string): Salon {
   for (const clip of past) if (available(clip)) existing.set(clip.key, clip);
   if (state.current && available(state.current)) existing.set(state.current.key, state.current);
   for (const clip of state.queue) existing.set(clip.key, clip);
-  state.playlist = [...existing.values()];
+  const youtube = new Map<string, Clip>();
+  for (const clip of existing.values()) {
+    if (youtubeClip(clip) && (!youtube.has(clip.id) || state.current?.key === clip.key)) youtube.set(clip.id, clip);
+  }
+  const visible = new Set<string>();
+  state.playlist = [...existing.values()].flatMap((clip) => {
+    if (!youtubeClip(clip)) return [clip];
+    if (visible.has(clip.id)) return [];
+    visible.add(clip.id);
+    return [youtube.get(clip.id)!];
+  });
+  const retained = new Set(state.playlist.map((clip) => clip.key));
+  state.queue = state.queue.filter((clip) => retained.has(clip.key) && clip.key !== state.current?.key);
   return state;
 }
 
@@ -184,10 +200,14 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   clip?: Clip, direct?: Clip[], titles?: Map<string, string>) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
   const canControl = host || state.control === "all" || Boolean(state.current?.file || state.current?.direct);
-  const requiresControl = ["playback", "rate", "next", "take", "move", "reorder", "remove", "end"].includes(String(input.action));
+  const requiresControl = ["playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
-  const index = state.queue.findIndex((entry) => entry.key === input.key);
-  const playlistIndex = state.playlist.findIndex((entry) => entry.key === input.key);
+  const key = input.action === "playlist-remove"
+    ? state.playlist.find((entry) => youtubeClip(entry) && entry.id === input.video)?.key
+    : input.key;
+  const index = state.queue.findIndex((entry) => entry.key === key);
+  const playlistIndex = state.playlist.findIndex((entry) => entry.key === key);
+  const containsVideo = (id: string) => state.playlist.some((entry) => youtubeClip(entry) && entry.id === id);
   function rememberClips(clips: Clip[]) {
     if (state.playlist.length + clips.length > playlistLimit) throw new RequestError(409, "La playlist est pleine.");
     state.playlist.push(...clips);
@@ -205,8 +225,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       break;
     }
     case "playlist-add":
-      if (!clip) return false;
-      if (state.playlist.some((entry) => !entry.file && !entry.direct && entry.id === clip.id)) return false;
+      if (!clip || containsVideo(clip.id)) return false;
       if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
       clip.source = "extension";
       rememberClips([clip]);
@@ -214,7 +233,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       break;
     case "add-file":
     case "add":
-      if (!clip) break;
+      if (!clip || (youtubeClip(clip) && containsVideo(clip.id))) return false;
       if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
       clip.source = "salon";
       rememberClips([clip]);
@@ -243,9 +262,11 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
         || !input.ids.every((id) => typeof id === "string" && videoId.test(id))) {
         throw new RequestError(400, "La playlist n’a pas pu être lue.");
       }
+      const unique = [...new Set(input.ids as string[])].filter((id) => !containsVideo(id));
+      if (!unique.length) return false;
       const free = Math.min(50 - state.queue.length + Number(!state.current && canControl), playlistLimit - state.playlist.length);
       if (!free) throw new RequestError(409, "La file contient déjà 50 vidéos.");
-      const clips = input.ids.slice(0, free).map((id: string) => newClip(id, name));
+      const clips = unique.slice(0, free).map((id) => newClip(id, name));
       rememberClips(clips);
       if (!state.current && canControl) loadClip(state, clips.shift()!, now, false);
       state.queue.push(...clips);
@@ -325,11 +346,12 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (index >= 0) state.queue.splice(index, 1);
       loadClip(state, state.playlist[playlistIndex], now, true);
       break;
+    case "playlist-remove":
     case "remove":
       if (playlistIndex < 0) return false;
       state.playlist.splice(playlistIndex, 1);
       if (index >= 0) state.queue.splice(index, 1);
-      if (state.current?.key === input.key) {
+      if (state.current?.key === key) {
         const next = state.playlist[playlistIndex];
         state.queue = state.queue.filter((entry) => entry.key !== next?.key);
         loadClip(state, next ?? null, now, state.playback.playing);

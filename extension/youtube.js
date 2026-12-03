@@ -16,6 +16,45 @@
   const previewChanges = new MutationObserver(updatePreview);
   let frame = 0;
   let toastTimer;
+  let room;
+  let roomEpoch = 0;
+  let refreshing = false;
+  const pending = new Set();
+  let addedVideos = new Set();
+
+  function acceptPlaylist(next) {
+    if (room && next?.code === room.code && next.version < room.version) return;
+    room = next;
+    addedVideos = new Set(next?.entries.filter((entry) => entry.youtube).map((entry) => entry.id));
+    scheduleMount();
+  }
+
+  async function refreshPlaylist() {
+    if (refreshing) return;
+    refreshing = true;
+    const epoch = roomEpoch;
+    try {
+      const reply = await chrome.runtime.sendMessage({ action: "status" });
+      if (reply?.ok && epoch === roomEpoch) acceptPlaylist(reply.room);
+    } catch { /* Retry when the tab gains focus or on the next poll. */ }
+    finally {
+      refreshing = false;
+      if (epoch !== roomEpoch) void refreshPlaylist();
+    }
+  }
+
+  function renderButton(control, video) {
+    const checked = Boolean(video && addedVideos.has(video));
+    const label = checked ? "Retirer de la playlist de La commune" : "Ajouter à la playlist de La commune";
+    const icon = checked ? "✓" : "+";
+    const text = control === button ? `${icon} La commune` : icon;
+    if (control.textContent !== text) control.textContent = text;
+    control.setAttribute("aria-pressed", String(checked));
+    control.setAttribute("aria-label", label);
+    control.title = label;
+    control.disabled = Boolean(video && (pending.has(video) || (checked && room?.canEdit === false)));
+    control.toggleAttribute("data-pending", Boolean(video && pending.has(video)));
+  }
 
   function videoFromUrl(value) {
     try {
@@ -41,33 +80,42 @@
     toastTimer = setTimeout(() => toast.remove(), 4800);
   }
 
-  function installAddButton(control, resolveVideo, label, loading) {
+  function installAddButton(control, resolveVideo) {
     control.type = "button";
-    control.textContent = label;
-    control.title = "Ajouter à La commune";
-    control.setAttribute("aria-label", "Ajouter à La commune");
+    renderButton(control, resolveVideo());
     control.addEventListener("click", async (event) => {
       event.preventDefault();
       event.stopPropagation();
       const video = resolveVideo();
-      if (!video || control.disabled) return;
-      control.disabled = true;
-      control.textContent = loading;
+      if (!video || control.disabled || pending.has(video)) return;
+      const present = !addedVideos.has(video);
+      const epoch = roomEpoch;
+      pending.add(video);
+      renderButton(control, video);
+      scheduleMount();
+      if (typeof control.animate === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        control.animate([{ scale: "1" }, { scale: ".87" }, { scale: "1.14" }, { scale: "1" }], { duration: 280, easing: "ease-out" });
+      }
       try {
-        const reply = await chrome.runtime.sendMessage({ action: "add-from-youtube", video });
+        const reply = await chrome.runtime.sendMessage({ action: "set-video", video, present, code: room?.code });
         if (!reply?.ok) throw new Error(reply?.error || "Impossible de joindre La commune.");
-        notify(`Vidéo dans la playlist de « ${reply.room.title} ».`);
+        if (epoch === roomEpoch) {
+          acceptPlaylist(reply.room);
+          notify(present ? `Vidéo ajoutée à « ${reply.room.title} ».` : `Vidéo retirée de « ${reply.room.title} ».`);
+        }
       } catch (error) {
-        notify(error.message || "Impossible d’ajouter cette vidéo.", true);
+        notify(error.message || "Impossible de modifier la playlist.", true);
       } finally {
-        control.disabled = false;
-        control.textContent = label;
+        pending.delete(video);
+        renderButton(control, resolveVideo());
+        scheduleMount();
       }
     });
   }
 
   function mountVideoButton() {
-    if (!videoFromUrl(location.href)) {
+    const video = videoFromUrl(location.href);
+    if (!video) {
       button.remove();
       return;
     }
@@ -76,6 +124,7 @@
     const parent = actions ?? document.body;
     button.classList.toggle("projection-extension-floating", !actions);
     if (button.parentElement !== parent) parent.append(button);
+    renderButton(button, video);
   }
 
   function visibleBounds(element) {
@@ -96,7 +145,9 @@
       };
     }
     const offset = tile.offset;
-    control.hidden = !bounds || !offset || !tileVideo(tile);
+    const video = tileVideo(tile);
+    control.hidden = !bounds || !offset || !video;
+    renderButton(control, video);
     if (offset) {
       control.style.left = `${offset.left}px`;
       control.style.top = `${offset.top}px`;
@@ -141,7 +192,7 @@
         const control = document.createElement("button");
         control.className = "projection-extension-thumbnail";
         tile = { host, link, card, control };
-        installAddButton(control, () => tileVideo(tile), "+", "…");
+        installAddButton(control, () => tileVideo(tile));
         host.append(control);
         tiles.set(host, tile);
         resize.observe(host);
@@ -182,13 +233,15 @@
       positionHost(host);
       const control = document.createElement("button");
       control.className = "projection-extension-thumbnail projection-extension-preview";
-      installAddButton(control, () => previewVideo(host), "+", "…");
+      installAddButton(control, () => previewVideo(host));
       host.append(control);
       preview = { host, control };
       resize.observe(host);
       previewChanges.observe(host, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
     }
-    preview.control.hidden = !visibleBounds(host) || !previewVideo(host);
+    const video = previewVideo(host);
+    preview.control.hidden = !visibleBounds(host) || !video;
+    renderButton(preview.control, video);
   }
 
   function mount() {
@@ -229,6 +282,16 @@
           || (toolbarMissing && (node.id === "actions" || node.querySelector("#actions")))));
     })) scheduleMount();
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "hidden"] });
-  installAddButton(button, () => videoFromUrl(location.href), "+ La commune", "Ajout…");
+  chrome.storage?.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes["projection-room"]) return;
+    roomEpoch++;
+    acceptPlaylist(null);
+    void refreshPlaylist();
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshPlaylist(); });
+  window.addEventListener("focus", refreshPlaylist);
+  window.setInterval(() => { if (!document.hidden) void refreshPlaylist(); }, 3500);
+  installAddButton(button, () => videoFromUrl(location.href));
+  void refreshPlaylist();
   scheduleMount();
 })();

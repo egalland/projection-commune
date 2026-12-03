@@ -65,7 +65,7 @@ function playlistView(snapshot, connection) {
     url: `${site}/?salon=${snapshot.code}`,
     canEdit: snapshot.canControl, currentKey: current?.key,
     entries: playlist.map(({ key, title, id, source, file, direct }) => ({
-      key, title, id, source: source ?? (file || direct ? "salon" : undefined),
+      key, title, id, youtube: !file && !direct, source: source ?? (file || direct ? "salon" : undefined),
     })),
   };
 }
@@ -81,7 +81,7 @@ async function handleMessage(message, sender) {
   const fromPopup = sender.url === chrome.runtime.getURL("popup.html");
   const fromYoutube = youtubeOrigins.includes(sender.origin) ||
     (typeof sender.url === "string" && youtubeOrigins.some((origin) => sender.url.startsWith(origin + "/")));
-  if (!fromPopup && (action !== "add-from-youtube" || !fromYoutube)) {
+  if (!fromPopup && (!fromYoutube || !["status", "set-video"].includes(action))) {
     throw new Error("Commande de l’extension invalide.");
   }
   const { [storageKey]: stored } = await chrome.storage.local.get(storageKey);
@@ -101,7 +101,11 @@ async function handleMessage(message, sender) {
   }
   if (action === "status") return connection ? playlistView(await withRoom(connection), connection) : null;
   if (!connection) throw new Error("Ouvre l’extension et associe-la à un salon.");
-  if (action === "add-from-youtube") return addToPlaylist(connection, message.video);
+  if (action === "set-video" && videoPattern.test(message.video ?? "") && typeof message.present === "boolean") {
+    if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
+    return message.present ? addToPlaylist(connection, message.video)
+      : playlistView(await withRoom(connection, { action: "playlist-remove", video: message.video }), connection);
+  }
   if (action === "add-current") {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     return addToPlaylist(connection, videoFromUrl(tab?.url));

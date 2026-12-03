@@ -57,3 +57,9 @@
   font: 600 13px/1.45 system-ui, sans-serif;
 }
 .projection-extension-status[data-error] { border-color: #9c6577; background: #331e28; color: #ffd8e4; }
+.projection-extension-add[aria-pressed="true"], .projection-extension-thumbnail[aria-pressed="true"] {
+  color: #17200d;
+  background: #dafa86;
+  border-color: #e7ffa4;
+}
+.projection-extension-add[data-pending], .projection-extension-thumbnail[data-pending] { cursor: progress; }
