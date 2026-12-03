@@ -9,6 +9,9 @@ export const rooms = sqliteTable("rooms", {
   updatedAt: integer("updated_at").notNull(),
   activeAt: integer("active_at"),
   listed: integer({ mode: "boolean" }),
+  boardGeneration: integer("board_generation").notNull().default(0),
+  boardRevision: integer("board_revision").notNull().default(0),
+  boardFullRevision: integer("board_full_revision").notNull().default(0),
 }, (table) => [index("rooms_directory").on(table.listed, table.activeAt)]);
 
 export const members = sqliteTable("members", {
@@ -75,11 +78,14 @@ export const effects = sqliteTable("room_effects", {
 export const boardItems = sqliteTable("room_board_items", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   id: text().notNull(),
-  kind: text().$type<"stroke" | "image">().notNull(),
+  kind: text().$type<"stroke" | "erase" | "image">().notNull(),
   createdAt: integer("created_at").notNull(),
   data: text().notNull(),
   image: text(),
+  writer: text(),
+  revision: integer().notNull().default(0),
 }, (table) => [
   primaryKey({ columns: [table.code, table.id] }),
   index("room_board_items_kind").on(table.code, table.kind),
+  index("room_board_items_revision").on(table.code, table.revision),
 ]);

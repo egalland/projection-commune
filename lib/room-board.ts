@@ -7,7 +7,10 @@ export type BoardPoint = [number, number];
 export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
 export type BoardImage = { id: string; kind: "image"; box: BoardBox; angle?: number };
-export type BoardItem = BoardStroke | BoardImage;
+export type BoardEraser = { id: string; kind: "erase"; points: BoardPoint[]; width: number };
+export type BoardInk = BoardStroke | BoardEraser;
+export type BoardItem = (BoardInk | BoardImage) & { at?: number };
+export type BoardSnapshot = { generation: number; revision: number; replace: boolean; items: BoardItem[] };
 
 export function readBoardBox(input: unknown): BoardBox | null {
   if (!input || typeof input !== "object") return null;

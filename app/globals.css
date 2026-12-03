@@ -1004,32 +1004,19 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   .visual-effect::before { display: none; }
 }
 
-.room-view .layout[data-board-open] { grid-template-columns: minmax(0, 1fr) clamp(315px, 35vw, 560px); }
-.room-view .layout[data-board-open] .side { grid-template-rows: minmax(0, 1.8fr) minmax(0, 1fr); }
-.room-board-panel { background: var(--card); }
 .open-room-board { color: var(--lime); }
-.room-board-workspace {
-  position: relative; flex: 1; min-height: 0; display: grid; place-items: center;
-  container-type: size; background: #101320; overflow: hidden;
-}
-.room-board {
-  width: min(100%, calc(100cqh * 16 / 9)); aspect-ratio: 16 / 9; position: relative;
-  overflow: hidden; isolation: isolate;
-  background: radial-gradient(circle, #4a5269 1px, transparent 1px) #1d2336;
-  background-size: 15px 15px;
-}
-.room-board-hidden { color: #b6bad2; font-size: 13px; }
+.room-board { position: absolute; inset: 0; z-index: 7; overflow: hidden; pointer-events: none; isolation: isolate; }
 .room-board[hidden] { display: none; }
-.room-board[data-tool="draw"], .room-board[data-tool="erase"], .room-board[data-tool="image"] {
+.room-board[data-tool="draw"], .room-board[data-tool="erase"] { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.room-board[data-tool="image"] .room-board-image, .room-board .room-board-grab, .room-board .room-board-handle {
   pointer-events: auto; touch-action: none;
 }
-.room-board[data-tool="draw"], .room-board[data-tool="erase"] { cursor: crosshair; }
 .room-board-image { position: absolute; rotate: var(--board-angle, 0deg); }
 .room-board-image[data-selected] { z-index: 1; outline: 2px solid #dcff87; }
 .room-board-image img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
 .room-board-drawing { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
-.room-board[data-tool="erase"] .room-board-drawing polyline { pointer-events: stroke; }
-.room-board[data-tool="erase"] .room-board-drawing polyline:hover { opacity: .55; }
+.room-board-image { z-index: 1; }
+.room-board-image[data-selected] { z-index: 2; }
 .room-board-grab, .room-board-handle { position: absolute; padding: 0; border: 0; }
 .room-board-grab { inset: 0; background: transparent; cursor: grab; }
 .room-board-handle {
@@ -1041,24 +1028,17 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-rotate { left: 0; top: 0; cursor: crosshair; }
 .room-board-resize { right: 0; bottom: 0; cursor: nwse-resize; }
 .room-board-menu {
-  flex: none; display: grid; gap: 5px; padding: 5px 8px; border-top: 1px solid #3c4561;
-  background: #131626; color: #f0f3ff; font-size: 12px;
+  position: fixed; z-index: 12; top: 66px; right: 8px; width: max-content;
+  max-width: calc(100vw - 12px); max-height: calc(100dvh - 12px); overflow: auto;
+  display: grid; gap: 6px; padding: 6px 8px; border: 1px solid #5b6285; border-radius: 10px;
+  background: #131626fa; color: #f0f3ff; font-size: 13px; box-shadow: 0 8px 24px #0007;
 }
-.room-board-confirm {
-  position: absolute; z-index: 2; inset: 0; display: grid; align-content: center;
-  justify-items: center; gap: 6px; padding: 8px; text-align: center;
-  background: #14182af5; color: #f0f3ff; font-size: 13px;
-}
+.room-board-toolbar-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-left: 3px; }
+.room-board-confirm { display: grid; gap: 6px; max-width: 245px; padding: 6px 3px; border-bottom: 1px solid #3c4561; }
 .room-board-confirm p { margin: 0; }
 .clear-room-board { margin-inline-start: auto; }
-@media (max-width: 820px) {
-  .room-view .layout[data-board-open] {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: min(calc(56.25vw + 110px), 39dvh) minmax(0, 1fr);
-  }
-  .room-view .layout[data-board-open] .side { grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr); }
-}
-.room-board-actions { display: flex; gap: 4px; align-items: center; }
+.room-board-menu input[type="color"] { width: 26px; height: 28px; padding: 2px; border-radius: 5px; cursor: pointer; }
+.room-board-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .room-board-menu .icon-btn { width: 32px; min-height: 32px; padding: 4px; }
 .room-board-menu button[aria-pressed="true"], .room-board-color[aria-pressed="true"] { outline: 1px solid #dcff87; outline-offset: -1px; }
 .room-board-color { width: 21px; height: 21px; border: 2px solid #131626; border-radius: 50%; padding: 0; }

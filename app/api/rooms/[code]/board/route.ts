@@ -1,39 +1,48 @@
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, sql, type SQL } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
-import { boardColors, boardImageBytes, boardMaxPoints, boardScale, readBoardBox, type BoardItem } from "@/lib/room-board";
+import { boardImageBytes, boardMaxPoints, boardScale, readBoardBox, type BoardItem } from "@/lib/room-board";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
 type Context = { params: Promise<{ code: string }> };
 const headers = { "Cache-Control": "private, no-store" };
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const dialect = new SQLiteSyncDialect();
+const versionFields = { generation: rooms.boardGeneration, revision: rooms.boardRevision, fullRevision: rooms.boardFullRevision };
+const boardFields = { data: boardItems.data, at: boardItems.createdAt };
+function unpack(row: { data: string; at: number }): BoardItem {
+  return { ...JSON.parse(row.data), at: row.at } as BoardItem;
+}
 
 async function authorise(request: Request, code: string) {
   const token = sessionToken(request);
   if (!/^[a-f0-9]{12}$/.test(code)) throw new RequestError(404, "Ce salon est introuvable.");
   const db = getDb();
-  const member = await db.select({ token: members.token }).from(members)
+  const version = await db.select(versionFields).from(members)
+    .innerJoin(rooms, eq(members.code, rooms.code))
     .where(and(eq(members.code, code), eq(members.token, token), gt(members.seenAt, Date.now() - presenceWindow))).get();
-  if (!member) throw new RequestError(403, "Rejoins le salon pour ouvrir le calque.");
-  return db;
+  if (!version) throw new RequestError(403, "Rejoins le salon pour ouvrir le calque.");
+  return { db, token, version };
 }
 
-function readImage(value: unknown) {
+function readImage(value: unknown): string {
   if (typeof value !== "string" || value.length > Math.ceil(boardImageBytes / 3) * 4
     || !/^[a-zA-Z0-9+/]+={0,2}$/.test(value)) throw new RequestError(415, "Image WebP invalide ou trop lourde.");
   let image;
   try { image = atob(value); } catch { throw new RequestError(415, "Image WebP invalide."); }
   if (image.length < 20 || image.length > boardImageBytes || image.slice(0, 4) !== "RIFF"
     || !/^WEBPVP8[ LX]/.test(image.slice(8, 16))) throw new RequestError(415, "Image WebP invalide.");
-  return image;
+  return value;
 }
 
 export async function GET(request: Request, { params }: Context) {
   try {
     const { code } = await params;
-    const db = await authorise(request, code);
-    const imageId = new URL(request.url).searchParams.get("image");
+    const { db, version } = await authorise(request, code);
+    const query = new URL(request.url).searchParams;
+    const imageId = query.get("image");
     if (imageId !== null) {
       if (!idPattern.test(imageId)) throw new RequestError(404, "Image introuvable.");
       const row = await db.select({ image: boardItems.image }).from(boardItems)
@@ -43,35 +52,56 @@ export async function GET(request: Request, { params }: Context) {
         headers: { ...headers, "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" },
       });
     }
-    const items = await db.select({ data: boardItems.data }).from(boardItems)
-      .where(eq(boardItems.code, code)).orderBy(asc(boardItems.createdAt), asc(boardItems.id));
-    const data = `[${items.map((item) => item.data).join(",")}]`;
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)));
-    const etag = `"${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}"`;
-    const responseHeaders = { ...headers, ETag: etag };
-    return request.headers.get("If-None-Match") === etag
-      ? new Response(null, { status: 304, headers: responseHeaders })
-      : new Response(data, { headers: { ...responseHeaders, "Content-Type": "application/json" } });
+    const live = query.has("live");
+    const cursor = query.get("since");
+    const numeric = cursor !== null && /^\d+$/.test(cursor) ? Number(cursor) : -1;
+    const since = live && Number.isSafeInteger(numeric) && numeric <= version.revision ? numeric : -1;
+    if (live && since === version.revision) return new Response(null, { status: 204, headers });
+    const [clocks, rows] = await db.batch([
+      db.select(versionFields).from(rooms).where(eq(rooms.code, code)),
+      db.select(boardFields).from(boardItems).where(and(eq(boardItems.code, code),
+        sql`(${boardItems.revision} > ${since} OR EXISTS (
+          SELECT 1 FROM ${rooms} WHERE ${rooms.code} = ${code} AND ${rooms.boardFullRevision} > ${since}
+        ))`)).orderBy(asc(boardItems.createdAt), asc(boardItems.id)),
+    ]);
+    const current = clocks[0];
+    const items = rows.map(unpack);
+    return Response.json(live ? {
+      generation: current.generation, revision: current.revision, replace: since < current.fullRevision, items,
+    } : items, { headers });
   } catch (error) { return fail(error); }
 }
 
 export async function POST(request: Request, { params }: Context) {
   try {
     const { code } = await params;
-    const db = await authorise(request, code);
+    const { db, token, version } = await authorise(request, code);
     const input = await readInput(request, Math.ceil(boardImageBytes / 3) * 4 + 4096);
     const { action, id } = input;
+    const generation = input.generation ?? version.generation;
+    if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0) {
+      throw new RequestError(400, "Version du calque invalide.");
+    }
     const now = Date.now();
-    const touchRoom = () => db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code));
+    const roomScope = and(eq(rooms.code, code), eq(rooms.boardGeneration, generation));
+    const validGeneration = sql`EXISTS (SELECT 1 FROM ${rooms} WHERE ${roomScope})`;
+    const resetError = () => new RequestError(409, "Le calque a été remis à zéro.");
     if (action === "clear") {
-      await db.batch([db.delete(boardItems).where(eq(boardItems.code, code)), touchRoom()]);
-      return Response.json(null, { headers });
+      const [, changed] = await db.batch([
+        db.delete(boardItems).where(and(eq(boardItems.code, code), validGeneration)),
+        db.update(rooms).set({ boardGeneration: generation + 1, boardRevision: sql`${rooms.boardRevision} + 1`,
+          boardFullRevision: sql`${rooms.boardRevision} + 1`, activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(roomScope).returning(versionFields),
+      ]);
+      if (!changed.length) throw resetError();
+      return Response.json(null, { headers: { ...headers, "X-Board-Generation": String(changed[0].generation),
+        "X-Board-Revision": String(changed[0].revision) } });
     }
     if (typeof id !== "string" || !idPattern.test(id)) throw new RequestError(400, "Objet du calque invalide.");
     const scope = and(eq(boardItems.code, code), eq(boardItems.id, id));
-    let item: BoardItem | null = null;
+    const nextRevision = sql`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
+    let mutation: SQL;
     if (action === "remove") {
-      await db.delete(boardItems).where(scope);
+      mutation = sql`DELETE FROM ${boardItems} WHERE ${scope} AND ${validGeneration}`;
     } else if (action === "move") {
       const box = readBoardBox(input.box);
       if (!box) throw new RequestError(400, "Dimensions de l’image invalides.");
@@ -81,40 +111,61 @@ export async function POST(request: Request, { params }: Context) {
       }
       const withBox = sql`json_set(${boardItems.data}, '$.box', json(${JSON.stringify(box)}))`;
       const data = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
-      const row = await db.update(boardItems).set({ data })
-        .where(and(scope, eq(boardItems.kind, "image"))).returning({ data: boardItems.data }).get();
-      if (!row) throw new RequestError(404, "Cette image a été retirée.");
-      item = JSON.parse(row.data) as BoardItem;
+      mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision} WHERE ${scope} AND "kind" = 'image' AND ${validGeneration}`;
     } else {
       let image: string | null = null;
+      let item: BoardItem;
       if (action === "image") {
         const box = readBoardBox(input.box);
         if (!box) throw new RequestError(400, "Dimensions de l’image invalides.");
-        readImage(input.image);
-        image = input.image as string;
+        image = readImage(input.image);
         item = { id, kind: "image", box };
-      } else if (action === "stroke") {
+      } else if (action === "stroke" || action === "erase") {
         const { points, color, width } = input;
         if (!Array.isArray(points) || !points.length || points.length > boardMaxPoints
           || !points.every((point) => Array.isArray(point) && point.length === 2
             && point.every((coord) => Number.isInteger(coord) && coord >= 0 && coord <= boardScale))
-          || typeof color !== "string" || !boardColors.some((choice) => choice === color)
-          || typeof width !== "number" || ![2, 4, 7].includes(width)) {
+          || (action === "stroke" && (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)))
+          || typeof width !== "number" || !Number.isInteger(width) || width < 2 || width > 64) {
           throw new RequestError(400, "Trait invalide.");
         }
-        item = { id, kind: "stroke", points, color, width };
+        item = action === "erase" ? { id, kind: action, points, width }
+          : { id, kind: action, points, width, color: color as string };
       } else throw new RequestError(400, "Action du calque inconnue.");
-      const limit = item.kind === "image" ? 20 : 180;
-      const inserted = await db.run(sql`INSERT OR IGNORE INTO ${boardItems} ("code", "id", "kind", "created_at", "data", "image")
-        SELECT ${code}, ${id}, ${item.kind}, ${now}, ${JSON.stringify(item)}, ${image}
-        WHERE (SELECT COUNT(*) FROM ${boardItems} WHERE "code" = ${code} AND "kind" = ${item.kind}) < ${limit}`);
-      if (!inserted.meta.changes) {
-        const existing = await db.select({ data: boardItems.data }).from(boardItems).where(scope).get();
-        if (!existing) throw new RequestError(409, `Le calque est plein (${limit} ${item.kind === "image" ? "images" : "traits"} maximum).`);
-        item = JSON.parse(existing.data) as BoardItem;
-      }
+      const limit = item.kind === "image" ? 20 : 600;
+      const underLimit = item.kind === "image"
+        ? sql`"kind" = 'image'`
+        : sql`"kind" IN ('stroke', 'erase')`;
+      mutation = sql`INSERT INTO ${boardItems} ("code", "id", "kind", "created_at", "data", "image", "writer", "revision")
+        SELECT ${code}, ${id}, ${item.kind}, ${now}, ${JSON.stringify(item)}, ${image}, ${token}, ${nextRevision}
+        WHERE ${validGeneration} AND (
+          EXISTS (SELECT 1 FROM ${boardItems} WHERE ${scope}) OR
+          (SELECT COUNT(*) FROM ${boardItems} WHERE "code" = ${code} AND ${underLimit}) < ${limit}
+        )
+        ON CONFLICT ("code", "id") DO UPDATE SET "data" = excluded."data", "revision" = excluded."revision"
+        WHERE "writer" = excluded."writer" AND "kind" = excluded."kind" AND "kind" != 'image'`;
     }
-    await touchRoom();
-    return Response.json(item, { headers });
+    const fullRevision = action === "remove" ? sql`${rooms.boardRevision} + 1` : sql`${rooms.boardFullRevision}`;
+    const [mutated, clockResult, itemResult] = await db.$client.batch([
+      mutation,
+      sql`UPDATE ${rooms} SET "board_revision" = ${rooms.boardRevision} + 1, "board_full_revision" = ${fullRevision},
+        "active_at" = max(coalesce(${rooms.activeAt}, 0), ${now}) WHERE ${roomScope}
+        RETURNING "board_generation" AS "generation", "board_revision" AS "revision"`,
+      sql`SELECT "data", "created_at" AS "at" FROM ${boardItems} WHERE ${scope}`,
+    ].map((statement) => {
+      const query = dialect.sqlToQuery(statement);
+      return db.$client.prepare(query.sql).bind(...query.params);
+    }));
+    const changed = clockResult.results as { generation: number; revision: number }[];
+    const row = itemResult.results as { data: string; at: number }[];
+    if (!changed.length) throw resetError();
+    if (action !== "remove" && !row.length) {
+      if (action === "move") throw new RequestError(404, "Cette image a été retirée.");
+      throw new RequestError(409, "Le calque est plein.");
+    }
+    if (action === "move" && !mutated.meta.changes) throw new RequestError(404, "Cette image a été retirée.");
+    return Response.json(action === "remove" ? null : unpack(row[0]), {
+      headers: { ...headers, "X-Board-Generation": String(changed[0].generation), "X-Board-Revision": String(changed[0].revision) },
+    });
   } catch (error) { return fail(error); }
 }

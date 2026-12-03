@@ -24,7 +24,7 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 ## Dessiner dans le salon
 
-Ouvre le **Calque** depuis la playlist. Le panneau s’ouvre à côté de la vidéo avec la discussion toujours accessible. Trace au crayon, efface un trait avec la gomme ou ajoute une image. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les traits et les images restent enregistrés dans le salon. Chacun peut masquer le calque pour lui-même. **Tout effacer** vide le calque partagé après confirmation.
+Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Clique sur une image pour afficher son cadre, puis déplace-la, redimensionne-la, fais-la pivoter ou supprime-la avec la croix. Les gestes sont visibles en direct dans le salon. Chacun peut masquer le calque pour lui-même. **Tout effacer** remet le calque partagé à zéro après confirmation.
 
 ## Partager un film avec VLC direct
 
