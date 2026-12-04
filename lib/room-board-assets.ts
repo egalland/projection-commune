@@ -228,19 +228,16 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const matchingItem = `"code" = ? AND "id" = ? AND "created_at" = ? AND "data" = ?`;
   const attached = `EXISTS (SELECT 1 FROM room_board_items WHERE ${matchingItem})`;
   const currentGeneration = `(SELECT board_generation FROM rooms WHERE code = ?) = ?`;
-  const watching = isGif ? sql`1`
-    : and(sql`json_extract(${boardItems.data}, '$.expiresAt') > ${now}`, unfinishedViewers(boardItems.code, boardItems.id, now));
-  const capacity = dialect.sqlToQuery(sql`
-    (SELECT COUNT(*) FROM ${boardItems}
-      WHERE ${boardItems.code} = ${code} AND ${boardItems.kind} = ${item.kind} AND ${watching}) < ${isGif ? 20 : 3}
-  `);
+  const imageCapacity = dialect.sqlToQuery(isGif ? sql`
+    AND (SELECT COUNT(*) FROM ${boardItems} WHERE ${boardItems.code} = ${code} AND ${boardItems.kind} = 'image') < 20
+  ` : sql``);
   const [inserted, roomUpdate, ready] = await db.$client.batch([
     db.$client.prepare(`
       INSERT OR IGNORE INTO room_board_items ("code", "id", "kind", "created_at", "data", "writer", "revision")
       SELECT ?, ?, ?, ?, ?, ?, (SELECT board_revision + 1 FROM rooms WHERE code = ?)
       WHERE ${currentGeneration} AND EXISTS (SELECT 1 FROM room_board_assets WHERE ${pending})
-        AND ${capacity.sql}
-    `).bind(code, id, item.kind, now, expectedData, token, code, code, generation, id, code, now, ...capacity.params),
+        ${imageCapacity.sql}
+    `).bind(code, id, item.kind, now, expectedData, token, code, code, generation, id, code, now, ...imageCapacity.params),
     db.$client.prepare(`
       UPDATE rooms SET board_revision = board_revision + 1, active_at = max(coalesce(active_at, 0), ?)
       WHERE "code" = ? AND board_generation = ? AND ${attached}
@@ -260,7 +257,8 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const current = await db.select({ generation: rooms.boardGeneration }).from(rooms).where(eq(rooms.code, code)).get();
   if (current?.generation !== generation) throw new RequestError(409, "Le calque a été remis à zéro.");
   if (updated.status === "ready") return publishedAsset(updated);
-  throw new RequestError(409, isGif ? "Le calque contient déjà 20 images." : "Il y a déjà trois vidéos en cours sur le calque.");
+  if (updated.expiresAt !== null && updated.expiresAt <= now) throw new RequestError(410, "L’envoi du média a expiré.");
+  throw new RequestError(409, isGif ? "Le calque contient déjà 20 images." : "La vidéo n’a pas pu être ajoutée au calque.");
 }
 
 export async function cancelBoardAsset(code: string, id: string, token: string) {
