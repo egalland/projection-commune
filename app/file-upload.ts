@@ -1,4 +1,5 @@
 import { filmPartSize, mediaPath } from "@/lib/film-format";
+import { boardMediaPath, type BoardBox, type BoardImage, type BoardVideo } from "@/lib/room-board";
 import type { Snapshot } from "@/lib/projection";
 
 type Options = { method?: string; body?: Blob | object; signal?: AbortSignal };
@@ -40,6 +41,23 @@ export async function uploadFilm(
     body: { name: file.name, size: file.size }, signal,
   });
   const path = mediaPath(code, id);
+  return uploadParts(path, token, file, signal, onProgress, {});
+}
+
+export async function uploadBoardMedia(
+  code: string, token: string, file: File, placement: { box: BoardBox; generation: number; duration?: number },
+  signal: AbortSignal, onProgress: (sent: number) => void,
+): Promise<BoardImage | BoardVideo> {
+  const { id } = await mediaRequest<{ id: string }>(boardMediaPath(code), token, {
+    body: { name: file.name, size: file.size }, signal,
+  });
+  return uploadParts(boardMediaPath(code, id), token, file, signal, onProgress, placement);
+}
+
+async function uploadParts<T>(
+  path: string, token: string, file: File, signal: AbortSignal, onProgress: (sent: number) => void,
+  placement: { box?: BoardBox; generation?: number; duration?: number },
+): Promise<T> {
   const parts: { partNumber: number; etag: string }[] = [];
   try {
     for (let offset = 0; offset < file.size; offset += filmPartSize) {
@@ -49,7 +67,7 @@ export async function uploadFilm(
       }));
       onProgress(end);
     }
-    return await retryTransfer(path, token, { body: { action: "finish", parts }, signal });
+    return await retryTransfer(path, token, { body: { action: "finish", parts, ...placement }, signal });
   } catch (error) {
     void mediaRequest(path, token, { method: "DELETE", signal: AbortSignal.timeout(10_000) }).catch(() => {});
     throw error;

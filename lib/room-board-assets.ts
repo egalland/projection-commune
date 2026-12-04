@@ -1,0 +1,269 @@
+import { env } from "cloudflare:workers";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { getDb } from "@/db";
+import { boardAssets, boardItems, members, rooms } from "@/db/schema";
+import { filmPartSize } from "./film-format";
+import {
+  boardAssetId, boardAssetType, boardGifBytes, boardMediaPath, boardVideoBytes, boardVideoMaxSeconds,
+  readBoardBox, type BoardImage, type BoardVideo,
+} from "./room-board";
+import { RequestError } from "./rooms";
+
+type Asset = typeof boardAssets.$inferSelect;
+type BoardMedia = (BoardImage | BoardVideo) & { at: number };
+const uploadLifetime = 30 * 60 * 1000;
+const videoGrace = 60 * 1000;
+const maxPending = 3;
+const noCache = { "Cache-Control": "private, no-store" };
+let nextCleanup = 0;
+
+function bucket() {
+  if (!env.BUCKET) throw new RequestError(503, "Le stockage des médias du calque est indisponible.");
+  return env.BUCKET;
+}
+
+function assetKey(code: string, id: string) {
+  return `room-board-assets/${code}/${id}`;
+}
+
+async function member(code: string, token: string, byCookie = false) {
+  const entry = await getDb().select({ mediaToken: members.mediaToken }).from(members)
+    .where(and(eq(members.code, code), eq(byCookie ? members.mediaToken : members.token, token), gt(members.seenAt, 0))).get();
+  if (!entry) throw new RequestError(403, "Rejoins le salon pour accéder à ce média.");
+  return entry;
+}
+
+async function getAsset(code: string, id: string) {
+  if (!boardAssetId.test(id)) throw new RequestError(404, "Média du calque introuvable.");
+  const asset = await getDb().select().from(boardAssets).where(and(eq(boardAssets.id, id), eq(boardAssets.code, code))).get();
+  if (!asset || asset.status === "deleting") throw new RequestError(404, "Média du calque introuvable.");
+  if (asset.expiresAt !== null && asset.expiresAt <= Date.now()) throw new RequestError(410, "Ce média du calque a expiré.");
+  return asset;
+}
+
+async function ownedAsset(code: string, id: string, token: string) {
+  await member(code, token);
+  const asset = await getAsset(code, id);
+  if (asset.owner !== token) throw new RequestError(403, "Seule la personne qui envoie le média peut terminer son transfert.");
+  return asset;
+}
+
+async function publishedAsset(asset: Asset) {
+  const row = await getDb().select({ data: boardItems.data, at: boardItems.createdAt }).from(boardItems)
+    .where(and(eq(boardItems.code, asset.code), eq(boardItems.id, asset.id))).get();
+  if (asset.status !== "ready" || !row) throw new RequestError(404, "Ce média n’est plus sur le calque.");
+  return { ...JSON.parse(row.data), at: row.at } as BoardMedia;
+}
+
+function cleanupCondition(now: number) {
+  return or(eq(boardAssets.status, "deleting"), lte(boardAssets.expiresAt, now),
+    and(eq(boardAssets.status, "ready"), sql`NOT EXISTS (
+      SELECT 1 FROM ${boardItems} WHERE ${boardItems.code} = ${boardAssets.code} AND ${boardItems.id} = ${boardAssets.id}
+    )`));
+}
+
+async function discardAsset(asset: Asset) {
+  const storage = bucket();
+  const key = assetKey(asset.code, asset.id);
+  if (asset.status !== "ready") await storage.resumeMultipartUpload(key, asset.uploadId).abort().catch(() => {});
+  await storage.delete(key);
+  const db = getDb();
+  const itemScope = and(eq(boardItems.code, asset.code), eq(boardItems.id, asset.id));
+  const pendingDelete = and(eq(boardAssets.id, asset.id), eq(boardAssets.status, "deleting"));
+  await db.batch([
+    db.update(rooms).set({ boardRevision: sql`${rooms.boardRevision} + 1`, boardFullRevision: sql`${rooms.boardRevision} + 1` })
+      .where(and(eq(rooms.code, asset.code), sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${itemScope})`)),
+    db.delete(boardItems).where(itemScope),
+    db.delete(boardAssets).where(pendingDelete),
+  ]);
+}
+
+export async function cleanBoardAssets() {
+  const now = Date.now();
+  if (!env.BUCKET || now < nextCleanup) return;
+  nextCleanup = now + 60_000;
+  try {
+    const db = getDb();
+    const condition = cleanupCondition(now);
+    const candidates = await db.select().from(boardAssets).where(condition).limit(12);
+    const results = await Promise.allSettled(candidates.map(async (asset) => {
+      const row = await db.update(boardAssets).set({ status: "deleting" }).where(and(eq(boardAssets.id, asset.id), condition))
+        .returning({ id: boardAssets.id }).get();
+      if (row) await discardAsset(asset);
+    }));
+    for (const result of results) if (result.status === "rejected") console.error("Nettoyage d’un média du calque", result.reason);
+  } catch (error) {
+    console.error("Nettoyage des médias du calque", error);
+  }
+}
+
+export async function startBoardAsset(code: string, token: string, input: Record<string, unknown>) {
+  await member(code, token);
+  const mime = typeof input.name === "string" ? boardAssetType(input.name) : null;
+  if (!mime) throw new RequestError(415, "Choisis un GIF ou une vidéo MP4 ou WebM.");
+  const isGif = mime === "image/gif";
+  const size = input.size;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 12 || size > (isGif ? boardGifBytes : boardVideoBytes)) {
+    throw new RequestError(413, isGif ? "Le GIF doit faire au maximum 25 Mo." : "La vidéo doit faire au maximum 150 Mo.");
+  }
+  await cleanBoardAssets();
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const upload = await bucket().createMultipartUpload(assetKey(code, id), { httpMetadata: { contentType: mime } });
+  try {
+    const row = await getDb().get<{ id: string }>(sql`
+      INSERT INTO ${boardAssets} ("id", "code", "owner", "mime", "size", "upload_id", "expires_at", "status")
+      SELECT ${id}, ${code}, ${token}, ${mime}, ${size}, ${upload.uploadId}, ${now + uploadLifetime}, 'pending'
+      WHERE (SELECT COUNT(*) FROM ${boardAssets} WHERE "code" = ${code} AND "status" = 'pending'
+        AND "expires_at" > ${now}) < ${maxPending}
+      RETURNING "id"
+    `);
+    if (!row) throw new RequestError(409, "Trois envois sont déjà en cours dans le salon.");
+    return { id };
+  } catch (error) {
+    await upload.abort().catch(() => {});
+    throw error;
+  }
+}
+
+function matchesHeader(buffer: ArrayBuffer, mime: string) {
+  const bytes = new Uint8Array(buffer);
+  if (mime === "image/gif") return /^GIF8[79]a$/.test(String.fromCharCode(...bytes.slice(0, 6)));
+  if (mime === "video/mp4") return String.fromCharCode(...bytes.slice(4, 8)) === "ftyp";
+  return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
+export async function putBoardAssetPart(code: string, id: string, token: string, request: Request) {
+  const asset = await ownedAsset(code, id, token);
+  const part = Number(new URL(request.url).searchParams.get("part"));
+  if (asset.status !== "pending" || !Number.isInteger(part) || part < 1 || part > Math.ceil(asset.size / filmPartSize)) {
+    throw new RequestError(409, "Ce segment ne peut pas être envoyé.");
+  }
+  const expected = Math.min(filmPartSize, asset.size - (part - 1) * filmPartSize);
+  if (Number(request.headers.get("Content-Length")) !== expected) throw new RequestError(413, "Taille du segment invalide.");
+  const body = await request.arrayBuffer();
+  if (body.byteLength !== expected) throw new RequestError(413, "Le segment est incomplet.");
+  if (part === 1 && !matchesHeader(body, asset.mime)) throw new RequestError(415, "Le contenu ne correspond pas au format du fichier.");
+  return bucket().resumeMultipartUpload(assetKey(code, id), asset.uploadId).uploadPart(part, body);
+}
+
+export async function finishBoardAsset(code: string, id: string, token: string, input: Record<string, unknown>) {
+  const asset = await ownedAsset(code, id, token);
+  if (asset.status === "ready") return publishedAsset(asset);
+  const box = readBoardBox(input.box);
+  const generation = input.generation;
+  if (!box || typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0) {
+    throw new RequestError(400, "Emplacement du média invalide.");
+  }
+  const list = input.parts;
+  if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
+      || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
+    throw new RequestError(400, "La liste des segments transférés est invalide.");
+  }
+  const isGif = asset.mime === "image/gif";
+  const duration = input.duration;
+  if (!isGif && (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || duration > boardVideoMaxSeconds)) {
+    throw new RequestError(400, "Durée de vidéo invalide.");
+  }
+  const storage = bucket();
+  const key = assetKey(code, id);
+  const object = await storage.head(key) ?? await storage.resumeMultipartUpload(key, asset.uploadId).complete(list)
+    .catch(async (error: unknown) => {
+      const completed = await storage.head(key);
+      if (completed) return completed;
+      throw error;
+    });
+  if (object.size !== asset.size) throw new RequestError(409, "Le fichier transféré est incomplet.");
+
+  const now = Date.now();
+  const expiry = isGif ? null : now + Math.ceil((duration as number) * 1000) + videoGrace;
+  const item: BoardImage | BoardVideo = expiry === null ? { id, kind: "image", box, mime: "image/gif" }
+    : { id, kind: "video", box, duration: duration as number, expiresAt: expiry };
+  const expectedData = JSON.stringify(item);
+  const db = getDb();
+  const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;
+  const matchingItem = `"code" = ? AND "id" = ? AND "created_at" = ? AND "data" = ?`;
+  const attached = `EXISTS (SELECT 1 FROM room_board_items WHERE ${matchingItem})`;
+  const currentGeneration = `(SELECT board_generation FROM rooms WHERE code = ?) = ?`;
+  const [inserted, roomUpdate, ready] = await db.$client.batch([
+    db.$client.prepare(`
+      INSERT OR IGNORE INTO room_board_items ("code", "id", "kind", "created_at", "data", "writer", "revision")
+      SELECT ?, ?, ?, ?, ?, ?, (SELECT board_revision + 1 FROM rooms WHERE code = ?)
+      WHERE ${currentGeneration} AND EXISTS (SELECT 1 FROM room_board_assets WHERE ${pending})
+        AND (SELECT COUNT(*) FROM room_board_items WHERE "code" = ? AND "kind" = ?
+          AND ("kind" != 'video' OR json_extract("data", '$.expiresAt') > ?)) < ?
+    `).bind(code, id, item.kind, now, expectedData, token, code, code, generation, id, code, now, code, item.kind, now, isGif ? 20 : 3),
+    db.$client.prepare(`
+      UPDATE rooms SET board_revision = board_revision + 1, active_at = max(coalesce(active_at, 0), ?)
+      WHERE "code" = ? AND board_generation = ? AND ${attached}
+        AND EXISTS (SELECT 1 FROM room_board_assets WHERE ${pending})
+    `).bind(now, code, generation, code, id, now, expectedData, id, code, now),
+    db.$client.prepare(`
+      UPDATE room_board_assets SET "status" = 'ready', "expires_at" = ?
+      WHERE ${pending} AND ${currentGeneration} AND ${attached}
+    `).bind(expiry, id, code, now, code, generation, code, id, now, expectedData),
+  ]);
+  if (inserted.meta.changes && roomUpdate.meta.changes && ready.meta.changes) return { ...item, at: now };
+  const updated = await db.select().from(boardAssets).where(eq(boardAssets.id, id)).get();
+  if (!updated || updated.status === "deleting") {
+    await storage.delete(key);
+    throw new RequestError(409, "L’envoi du média a été annulé.");
+  }
+  const current = await db.select({ generation: rooms.boardGeneration }).from(rooms).where(eq(rooms.code, code)).get();
+  if (current?.generation !== generation) throw new RequestError(409, "Le calque a été remis à zéro.");
+  if (updated.status === "ready") return publishedAsset(updated);
+  throw new RequestError(409, isGif ? "Le calque contient déjà 20 images." : "Il y a déjà trois vidéos en cours sur le calque.");
+}
+
+export async function cancelBoardAsset(code: string, id: string, token: string) {
+  const asset = await ownedAsset(code, id, token);
+  const claimed = await getDb().update(boardAssets).set({ status: "deleting" })
+    .where(and(eq(boardAssets.id, id), eq(boardAssets.status, "pending"))).returning({ id: boardAssets.id }).get();
+  if (!claimed) throw new RequestError(409, "Le transfert est déjà terminé.");
+  await discardAsset(asset);
+}
+
+export async function boardAssetAccess(code: string, id: string, token: string) {
+  const own = await member(code, token);
+  await publishedAsset(await getAsset(code, id));
+  let ticket = own.mediaToken;
+  if (!ticket) {
+    await getDb().update(members).set({ mediaToken: crypto.randomUUID().replace(/-/g, "") })
+      .where(and(eq(members.code, code), eq(members.token, token), isNull(members.mediaToken)));
+    ticket = (await member(code, token)).mediaToken;
+  }
+  if (!ticket) throw new RequestError(403, "Impossible d’autoriser l’accès au média.");
+  const cookie = `projection-board-media=${ticket}; Path=${boardMediaPath(code)}; Max-Age=86400; HttpOnly; Secure; SameSite=Strict`;
+  return Response.json({ url: boardMediaPath(code, id) }, { headers: { ...noCache, "Set-Cookie": cookie } });
+}
+
+function byteRange(value: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value);
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) return null;
+  return { offset: start, length: end - start + 1 };
+}
+
+export async function streamBoardAsset(code: string, id: string, request: Request) {
+  const ticket = request.headers.get("Cookie")?.match(/(?:^|;\s*)projection-board-media=([a-f0-9]{32})(?:;|$)/)?.[1];
+  if (!ticket) throw new RequestError(403, "Accès au média réservé aux participants.");
+  await member(code, ticket, true);
+  const asset = await getAsset(code, id);
+  await publishedAsset(asset);
+  const value = request.headers.get("Range");
+  const range = value ? byteRange(value, asset.size) : null;
+  const headers = new Headers({ ...noCache, "Accept-Ranges": "bytes", "Content-Type": asset.mime,
+    "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff" });
+  if (value && !range) {
+    headers.set("Content-Range", `bytes */${asset.size}`);
+    return new Response(null, { status: 416, headers });
+  }
+  if (range) headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${asset.size}`);
+  headers.set("Content-Length", String(range?.length ?? asset.size));
+  if (request.method === "HEAD") return new Response(null, { status: range ? 206 : 200, headers });
+  const object = await bucket().get(assetKey(code, id), range ? { range } : undefined);
+  if (!object) throw new RequestError(404, "Média du calque introuvable.");
+  return new Response(object.body, { status: range ? 206 : 200, headers });
+}

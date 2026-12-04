@@ -1,16 +1,32 @@
+import { filmType } from "./film-format";
+
 export const boardScale = 1000;
 export const boardMaxPoints = 256;
+export const boardGifBytes = 25_000_000;
+export const boardVideoBytes = 150_000_000;
+export const boardVideoMaxSeconds = 2 * 60 * 60;
+export const boardAssetId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const boardImageBytes = 240 * 1024;
 export const boardColors = ["#dcff87", "#ffffff", "#ff8ac4", "#86dbff", "#ffb46f"] as const;
 
 export type BoardPoint = [number, number];
 export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
-export type BoardImage = { id: string; kind: "image"; box: BoardBox; angle?: number };
+export type BoardImage = { id: string; kind: "image"; box: BoardBox; angle?: number; mime?: "image/gif" };
+export type BoardVideo = { id: string; kind: "video"; box: BoardBox; angle?: number; expiresAt: number; duration: number };
 export type BoardEraser = { id: string; kind: "erase"; points: BoardPoint[]; width: number };
 export type BoardInk = (BoardStroke | BoardEraser) & { gesture?: string };
-export type BoardItem = (BoardInk | BoardImage) & { at?: number };
+export type BoardItem = (BoardInk | BoardImage | BoardVideo) & { at?: number };
 export type BoardSnapshot = { generation: number; revision: number; replace: boolean; items: BoardItem[] };
+
+export function boardAssetType(name: string) {
+  return /\.gif$/i.test(name) ? "image/gif" : filmType(name);
+}
+
+export function boardMediaPath(code: string, id?: string) {
+  const root = `/api/rooms/${code}/board-media`;
+  return id ? `${root}/${id}` : root;
+}
 
 export function readBoardBox(input: unknown): BoardBox | null {
   if (!input || typeof input !== "object") return null;

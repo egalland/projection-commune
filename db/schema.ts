@@ -78,7 +78,7 @@ export const effects = sqliteTable("room_effects", {
 export const boardItems = sqliteTable("room_board_items", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
   id: text().notNull(),
-  kind: text().$type<"stroke" | "erase" | "image" | "undone">().notNull(),
+  kind: text().$type<"stroke" | "erase" | "image" | "video" | "undone">().notNull(),
   createdAt: integer("created_at").notNull(),
   data: text().notNull(),
   image: text(),
@@ -88,4 +88,18 @@ export const boardItems = sqliteTable("room_board_items", {
   primaryKey({ columns: [table.code, table.id] }),
   index("room_board_items_kind").on(table.code, table.kind),
   index("room_board_items_revision").on(table.code, table.revision),
+]);
+
+export const boardAssets = sqliteTable("room_board_assets", {
+  id: text().primaryKey(),
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  owner: text().notNull(),
+  mime: text().notNull(),
+  size: integer().notNull(),
+  uploadId: text("upload_id").notNull(),
+  expiresAt: integer("expires_at"),
+  status: text().$type<"pending" | "ready" | "deleting">().notNull(),
+}, (table) => [
+  index("room_board_assets_room").on(table.code, table.status),
+  index("room_board_assets_expiry").on(table.status, table.expiresAt),
 ]);

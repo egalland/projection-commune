@@ -927,6 +927,7 @@ export default function Page() {
 
       {room && <RoomBoard key={room.code} code={room.code} getToken={getToken}
         anchor={boardAnchor} open={showBoard && (!cinema.active || cinemaControls) && !dialog}
+        onOpen={() => setBoardRoom(room.code)}
         onClose={() => setBoardRoom(null)}/>}
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 

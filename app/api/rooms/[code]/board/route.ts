@@ -2,13 +2,12 @@ import { and, asc, eq, gt, sql, type SQL } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
-import { boardImageBytes, boardMaxPoints, boardScale, readBoardBox, type BoardItem } from "@/lib/room-board";
+import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardBox, type BoardItem } from "@/lib/room-board";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
 type Context = { params: Promise<{ code: string }> };
 const headers = { "Cache-Control": "private, no-store" };
-const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const dialect = new SQLiteSyncDialect();
 const versionFields = { generation: rooms.boardGeneration, revision: rooms.boardRevision, fullRevision: rooms.boardFullRevision };
 const boardFields = { data: boardItems.data, at: boardItems.createdAt };
@@ -53,7 +52,7 @@ export async function GET(request: Request, { params }: Context) {
     const query = new URL(request.url).searchParams;
     const imageId = query.get("image");
     if (imageId !== null) {
-      if (!idPattern.test(imageId)) throw new RequestError(404, "Image introuvable.");
+      if (!boardAssetId.test(imageId)) throw new RequestError(404, "Image introuvable.");
       const row = await db.select({ image: boardItems.image }).from(boardItems)
         .where(and(eq(boardItems.code, code), eq(boardItems.id, imageId))).get();
       if (!row?.image) throw new RequestError(404, "Image introuvable.");
@@ -128,7 +127,7 @@ export async function POST(request: Request, { params }: Context) {
       const undone = (removed.results as { id: string }[]).map((mark) => mark.id);
       return Response.json(undone, { headers: { ...headers, "X-Board-Revision": String(clock.revision) } });
     }
-    if (typeof id !== "string" || !idPattern.test(id)) throw new RequestError(400, "Objet du calque invalide.");
+    if (typeof id !== "string" || !boardAssetId.test(id)) throw new RequestError(400, "Objet du calque invalide.");
     const scope = and(eq(boardItems.code, code), eq(boardItems.id, id));
     const nextRevision = sql`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
     let mutation: SQL;
@@ -143,7 +142,9 @@ export async function POST(request: Request, { params }: Context) {
       }
       const withBox = sql`json_set(${boardItems.data}, '$.box', json(${JSON.stringify(box)}))`;
       const data = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
-      mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision} WHERE ${scope} AND "kind" = 'image' AND ${validGeneration}`;
+      mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision}
+        WHERE ${scope} AND ("kind" = 'image' OR ("kind" = 'video' AND json_extract("data", '$.expiresAt') > ${now}))
+        AND ${validGeneration}`;
     } else {
       let image: string | null = null;
       let allowed = validGeneration;
@@ -160,7 +161,7 @@ export async function POST(request: Request, { params }: Context) {
             && point.every((coord) => Number.isInteger(coord) && coord >= 0 && coord <= boardScale))
           || (action === "stroke" && (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color)))
           || typeof width !== "number" || !Number.isInteger(width) || width < 2 || width > 64
-          || (gesture !== undefined && (typeof gesture !== "string" || !idPattern.test(gesture)))) {
+          || (gesture !== undefined && (typeof gesture !== "string" || !boardAssetId.test(gesture)))) {
           throw new RequestError(400, "Trait invalide.");
         }
         const group = typeof gesture === "string" ? { gesture } : {};
@@ -196,11 +197,11 @@ export async function POST(request: Request, { params }: Context) {
     const row = itemResult.results as { data: string; kind: string; at: number }[];
     if (!changed.length) throw resetError();
     if (action !== "remove" && !row.length) {
-      if (action === "move") throw new RequestError(404, "Cette image a été retirée.");
+      if (action === "move") throw new RequestError(404, "Ce média a été retiré.");
       throw new RequestError(409, "Le calque est plein.");
     }
     if (row[0]?.kind === "undone") throw new RequestError(409, "Ce geste a été annulé.");
-    if (action === "move" && !mutated.meta.changes) throw new RequestError(404, "Cette image a été retirée.");
+    if (action === "move" && !mutated.meta.changes) throw new RequestError(404, "Ce média a été retiré.");
     return Response.json(action === "remove" ? null : unpack(row[0]), {
       headers: { ...headers, "X-Board-Generation": String(changed[0].generation), "X-Board-Revision": String(changed[0].revision) },
     });
