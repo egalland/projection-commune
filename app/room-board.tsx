@@ -1,9 +1,9 @@
 "use client";
 
 import { Eye, EyeOff, Eraser, FileVideo, ImagePlus, Move, Pencil, Pipette, RotateCw, Trash2, Undo2, X } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { filmType } from "@/lib/film-format";
-import { resizeBoardBox, type BoardResizeAxis } from "@/lib/board-transform";
+import { fitBoardBox, resizeBoardBox, type BoardResizeAxis } from "@/lib/board-transform";
 import { boardColors, boardGifBytes, boardImageBytes, boardMaxPoints, boardMediaPath, boardScale, boardVideoBytes,
   type BoardBox, type BoardImage, type BoardInk, type BoardItem, type BoardPoint, type BoardSnapshot, type BoardVideo } from "@/lib/room-board";
 import { mediaRequest, uploadBoardMedia } from "./file-upload";
@@ -20,6 +20,7 @@ type LiveWrite = { id: string; action: string; data: Record<string, unknown>; ge
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
 const normalAngle = (angle: number) => ((Math.round(angle) % 360 + 540) % 360) - 180;
+const mediaAspect = (width: number, height: number) => Math.min(boardScale, Math.max(1 / boardScale, width / height));
 function mergeItems(previous: BoardItem[], incoming: BoardItem[]) {
   const merged = new Map(previous.map((item) => [item.id, item]));
   for (const item of incoming) merged.set(item.id, item);
@@ -191,6 +192,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
   const liveTimer = useRef<number | null>(null);
   const stopped = useRef(false);
   const lastSent = useRef(0);
+  const acknowledgedVideos = useRef(new Map<string, number>());
   const colorInput = useRef<HTMLInputElement>(null);
   const toolbar = useRef<HTMLElement>(null);
 
@@ -229,6 +231,8 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
   const [uploadStatus, setUploadStatus] = useState("");
   const [dropActive, setDropActive] = useState(false);
   const [finishedVideos, setFinishedVideos] = useState<Record<string, number>>({});
+  const [legacyVideoAspects, setLegacyVideoAspects] = useState<Record<string, number>>({});
+  const [viewportAspect, setViewportAspect] = useState(1);
   const [error, setError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -250,6 +254,19 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     return () => document.removeEventListener("keydown", keyboardUndo);
   }, [open, shown]);
   const eraserWidth = Math.max(12, width * 5);
+
+  useLayoutEffect(() => {
+    const surface = layer.current;
+    if (!surface) return;
+    const measure = () => {
+      const { width, height } = surface.getBoundingClientRect();
+      if (width && height) setViewportAspect(width / height);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface);
+    measure();
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     stopped.current = false;
@@ -300,19 +317,51 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     } catch { setFinishedVideos({}); }
   }, [videoHistoryKey]);
 
-  function finishVideo(video: BoardVideo) {
-    setSelected((current) => current === video.id ? "" : current);
+  const rememberFinished = useCallback((videos: BoardVideo[]) => {
     setFinishedVideos((previous) => {
-      if (previous[video.id]) return previous;
+      const pending = videos.filter((video) => !previous[video.id]);
+      if (!pending.length) return previous;
       const next = Object.fromEntries(Object.entries(previous).filter(([, until]) => until > Date.now()));
-      next[video.id] = video.expiresAt;
+      for (const video of pending) next[video.id] = video.expiresAt;
       try { sessionStorage.setItem(videoHistoryKey, JSON.stringify(next)); } catch {}
       return next;
     });
+  }, [videoHistoryKey]);
+
+  function finishVideo(video: BoardVideo) {
+    setSelected((current) => current === video.id ? "" : current);
+    rememberFinished([video]);
   }
 
   useEffect(() => {
-    if (!shown && !open) return;
+    if (shown) return;
+    const videos = items.filter((item): item is BoardVideo => item.kind === "video" && item.expiresAt > Date.now());
+    if (videos.length) rememberFinished(videos);
+  }, [items, shown, rememberFinished]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function reportFinished() {
+      const now = Date.now();
+      const acknowledged = acknowledgedVideos.current;
+      for (const [id, until] of acknowledged) if (until <= now) acknowledged.delete(id);
+      const pending = Object.entries(finishedVideos).filter(([id, until]) => until > now && !acknowledged.has(id));
+      const results = await Promise.allSettled(pending.map(async ([id, until]) => {
+        await mediaRequest<void>(boardMediaPath(code, id), getToken(), {
+          body: { action: "played" }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+        });
+        acknowledged.set(id, until);
+      }));
+      if (!controller.signal.aborted && results.some((result) => result.status === "rejected")) {
+        timer = window.setTimeout(reportFinished, 2000);
+      }
+    }
+    void reportFinished();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [code, getToken, finishedVideos]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
     let reading = false;
@@ -342,7 +391,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
       } catch { idle++; }
       finally {
         reading = false;
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, document.hidden ? 900 : idle > 6 ? 230 : 115);
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, document.hidden || !shown ? 900 : idle > 6 ? 230 : 115);
       }
     }
     function onVisibility() {
@@ -357,7 +406,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [endpoint, getToken, open, shown]);
+  }, [endpoint, getToken, shown]);
 
   async function save(id: string, action: string, body: Record<string, unknown> = {}, generation = clock.current.generation) {
     if (generation < 0 || generation !== clock.current.generation) return false;
@@ -423,7 +472,11 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     const item = "ink" in active ? active.ink : active.image;
     const update: LiveWrite = {
       id: item.id, action: isVisual(item) ? "move" : item.kind, generation: active.generation, final,
-      data: "ink" in active ? { ...active.ink, gesture: active.group } : { box: active.image.box, ...(active.action === "rotate" ? { angle: active.image.angle } : {}) },
+      data: "ink" in active ? { ...active.ink, gesture: active.group } : {
+        box: active.image.box,
+        ...(active.action === "rotate" ? { angle: active.image.angle } : {}),
+        ...(active.action !== "rotate" && active.action !== "move" ? { aspect: active.image.aspect } : {}),
+      },
     };
     writes.current.set(item.id, update);
     flushLive();
@@ -515,8 +568,24 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     event.stopPropagation();
     setMode("image");
     setSelected(image.id);
-    gesture.current = { pointer: event.pointerId, generation: clock.current.generation, origin: point(event), originAngle: pointerAngle(event, image.box), original: image, image, action };
+    const original = action === "move" || action === "rotate" || image.aspect ? image
+      : { ...image, aspect: legacyVideoAspects[image.id] ?? mediaAspect(image.box.w * viewportAspect, image.box.h) };
+    gesture.current = { pointer: event.pointerId, generation: clock.current.generation, origin: point(event), originAngle: pointerAngle(event, image.box), original, image: original, action };
     layer.current.setPointerCapture(event.pointerId);
+  }
+
+  function displayedBox(media: Visual, screenAspect = viewportAspect) {
+    return fitBoardBox(media.box, screenAspect, media.aspect ?? legacyVideoAspects[media.id]);
+  }
+
+  function resizeMedia(media: Visual, dx: number, dy: number, action: BoardResizeAxis, proportional: boolean, screenAspect: number) {
+    if ((action === "height" || Math.abs(dx) < 0.5) && (action === "width" || Math.abs(dy) < 0.5)) return media;
+    const fitted = displayedBox(media, screenAspect);
+    const box = resizeBoardBox(fitted, dx, dy, action, proportional);
+    const aspect = action === "both" && proportional
+      ? media.aspect ?? legacyVideoAspects[media.id] ?? mediaAspect(fitted.w * screenAspect, fitted.h)
+      : mediaAspect(box.w * screenAspect, box.h);
+    return { ...media, box, aspect };
   }
 
   function updateGesture(event: PointerEvent) {
@@ -548,7 +617,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
       const radians = angle * Math.PI / 180;
       const x = dx * Math.cos(radians) + dy * Math.sin(radians) * area.height / area.width;
       const y = dy * Math.cos(radians) - dx * Math.sin(radians) * area.width / area.height;
-      active.image = { ...original, box: resizeBoardBox(box, x, y, action, event.shiftKey) };
+      active.image = resizeMedia(original, x, y, action, event.shiftKey, area.width / area.height);
     } else {
       active.image = { ...original, box: placed(box, dx, dy) };
     }
@@ -596,9 +665,10 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
         const metadata = video ? await readVideoMetadata(file, controller.signal) : await createImageBitmap(file);
         const box = mediaBox(bounds, metadata.width, metadata.height, video ? 340 : 280, target);
         const duration = "duration" in metadata ? metadata.duration : undefined;
+        const aspect = mediaAspect(metadata.width, metadata.height);
         if ("close" in metadata) metadata.close();
         if (controller.signal.aborted || generation !== clock.current.generation) return;
-        const item = await uploadBoardMedia(code, getToken(), file, { box, generation, duration }, controller.signal, (sent) => {
+        const item = await uploadBoardMedia(code, getToken(), file, { box, aspect, generation, duration }, controller.signal, (sent) => {
           setUploadStatus(`Envoi ${video ? "de la vidéo" : "du GIF"} · ${Math.round(sent / file.size * 100)} %`);
         });
         if (stopped.current || generation !== clock.current.generation) return;
@@ -614,7 +684,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
         if (target) onOpen();
         setMode("image");
         setSelected(id);
-        await save(id, "image", { image: image.data, box }, generation);
+        await save(id, "image", { image: image.data, box, aspect: mediaAspect(image.width, image.height) }, generation);
       }
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Impossible de charger ce média.");
@@ -687,7 +757,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     setShown(!shown);
     if (shown) {
       uploading.current?.abort();
-      for (const item of items) if (item.kind === "video" && item.expiresAt > Date.now()) finishVideo(item);
       setMode("view");
       setSelected("");
     }
@@ -701,10 +770,14 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
     setMode("image");
     setSelected(image.id);
     const [dx, dy] = delta;
-    const box = action === "move" ? placed(image.box, dx * 15, dy * 15)
-      : action === "rotate" ? image.box : resizeBoardBox(image.box, dx * 15, dy * 15, action, event.shiftKey);
-    const rotation = action === "rotate" ? { angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) } : {};
-    void save(image.id, "move", { box, ...rotation });
+    if (action === "move") {
+      void save(image.id, "move", { box: placed(image.box, dx * 15, dy * 15) });
+    } else if (action === "rotate") {
+      void save(image.id, "move", { box: image.box, angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) });
+    } else {
+      const resized = resizeMedia(image, dx * 15, dy * 15, action, event.shiftKey, viewportAspect);
+      if (resized !== image) void save(image.id, "move", { box: resized.box, aspect: resized.aspect });
+    }
   }
 
   const visuals = items.filter(isVisual);
@@ -734,13 +807,17 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose }: {
       onPointerCancel={finishGesture} onLostPointerCapture={finishGesture}
       onDragStart={(event) => { if (tool === "draw" || tool === "erase") event.preventDefault(); }}>
       {media.map((image) => {
-        const { box, angle = 0 } = draft && isVisual(draft) && draft.id === image.id ? draft : image;
+        const visibleImage = draft && isVisual(draft) && draft.id === image.id ? draft : image;
+        const box = displayedBox(visibleImage);
+        const angle = visibleImage.angle ?? 0;
         const editing = editable && image.id === selected;
         const description = image.kind === "video" ? "la vidéo" : "l’image";
         return <div key={image.id} className="room-board-image" data-board-image data-selected={editing || undefined}
+          data-aspect={Boolean(visibleImage.aspect || legacyVideoAspects[image.id]) || undefined}
           style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%`, "--board-angle": `${angle}deg` } as CSSProperties}>
           {image.kind === "video"
-            ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}/>
+            ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}
+              onAspect={image.aspect ? undefined : (aspect) => setLegacyVideoAspects((previous) => ({ ...previous, [image.id]: aspect }))}/>
             : <BoardRaster endpoint={endpoint} asset={image.mime === "image/gif" ? boardMediaPath(code, image.id) : undefined}
               id={image.id} getToken={getToken}/>}
           {editable && <button type="button" className="room-board-grab" aria-label={`Sélectionner ou déplacer ${description}`}

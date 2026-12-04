@@ -5,10 +5,11 @@ import { mediaRequest } from "./file-upload";
 
 type VideoStatus = "loading" | "playing" | "blocked" | "finished" | { error: string };
 
-export function BoardVideoPlayer({ endpoint, getToken, onFinished }: {
+export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
   endpoint: string;
   getToken(): string;
   onFinished(): void;
+  onAspect?(aspect: number): void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playAttempt = useRef(0);
@@ -71,6 +72,9 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished }: {
   if (status === "finished") return null;
   return <div className="room-board-video-player">
     <video ref={videoRef} className="room-board-video" playsInline preload="auto" aria-label="Vidéo temporaire du calque"
+      onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
+        if (videoWidth && videoHeight) onAspect?.(videoWidth / videoHeight);
+      }}
       onEnded={finish} onError={(event) => {
         if (!event.currentTarget.hasAttribute("src") || finished.current) return;
         playAttempt.current++;

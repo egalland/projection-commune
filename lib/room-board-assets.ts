@@ -1,12 +1,14 @@
 import { env } from "cloudflare:workers";
-import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, not, or, sql, type SQLWrapper } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
-import { boardAssets, boardItems, members, rooms } from "@/db/schema";
+import { boardAssets, boardItems, boardVideoViews, members, rooms } from "@/db/schema";
 import { filmPartSize } from "./film-format";
 import {
   boardAssetId, boardAssetType, boardGifBytes, boardMediaPath, boardVideoBytes, boardVideoMaxSeconds,
-  readBoardBox, type BoardImage, type BoardVideo,
+  readBoardAspect, readBoardBox, type BoardImage, type BoardVideo,
 } from "./room-board";
+import { presenceWindow } from "./room-signals";
 import { RequestError } from "./rooms";
 
 type Asset = typeof boardAssets.$inferSelect;
@@ -15,6 +17,7 @@ const uploadLifetime = 30 * 60 * 1000;
 const videoGrace = 60 * 1000;
 const maxPending = 3;
 const noCache = { "Cache-Control": "private, no-store" };
+const dialect = new SQLiteSyncDialect();
 let nextCleanup = 0;
 
 function bucket() {
@@ -55,8 +58,21 @@ async function publishedAsset(asset: Asset) {
   return { ...JSON.parse(row.data), at: row.at } as BoardMedia;
 }
 
+function unfinishedViewers(code: SQLWrapper, id: SQLWrapper, now: number) {
+  return sql`EXISTS (
+    SELECT 1 FROM ${members}
+    WHERE ${members.code} = ${code} AND ${members.seenAt} > ${now - presenceWindow}
+    AND NOT EXISTS (
+      SELECT 1 FROM ${boardVideoViews}
+      WHERE ${boardVideoViews.assetId} = ${id} AND ${boardVideoViews.token} = ${members.token}
+    )
+  )`;
+}
+
 function cleanupCondition(now: number) {
   return or(eq(boardAssets.status, "deleting"), lte(boardAssets.expiresAt, now),
+    and(eq(boardAssets.status, "ready"), not(eq(boardAssets.mime, "image/gif")),
+      not(unfinishedViewers(boardAssets.code, boardAssets.id, now))),
     and(eq(boardAssets.status, "ready"), sql`NOT EXISTS (
       SELECT 1 FROM ${boardItems} WHERE ${boardItems.code} = ${boardAssets.code} AND ${boardItems.id} = ${boardAssets.id}
     )`));
@@ -95,6 +111,30 @@ export async function cleanBoardAssets() {
   } catch (error) {
     console.error("Nettoyage des médias du calque", error);
   }
+}
+
+export async function finishBoardVideoView(code: string, id: string, token: string) {
+  await member(code, token);
+  if (!boardAssetId.test(id)) throw new RequestError(404, "Média du calque introuvable.");
+  const db = getDb();
+  const now = Date.now();
+  const videoScope = and(eq(boardItems.id, id), eq(boardItems.code, code), eq(boardItems.kind, "video"));
+  const finished = and(videoScope, not(unfinishedViewers(boardItems.code, boardItems.id, now)));
+  const mark = dialect.sqlToQuery(sql`
+    INSERT OR IGNORE INTO ${boardVideoViews} ("asset_id", "token")
+    SELECT ${boardAssets.id}, ${token} FROM ${boardAssets}
+    WHERE ${boardAssets.id} = ${id} AND ${boardAssets.code} = ${code} AND ${boardAssets.status} = 'ready'
+      AND EXISTS (SELECT 1 FROM ${boardItems} WHERE ${videoScope})
+  `);
+  const record = db.$client.prepare(mark.sql).bind(...mark.params);
+  const clock = db.update(rooms).set({ boardRevision: sql`${rooms.boardRevision} + 1`, boardFullRevision: sql`${rooms.boardRevision} + 1` })
+    .where(and(eq(rooms.code, code), sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${finished})`));
+  const remove = db.delete(boardItems).where(finished);
+  const queries = [clock, remove].map((query) => {
+    const { sql: statement, params } = query.toSQL();
+    return db.$client.prepare(statement).bind(...params);
+  });
+  await db.$client.batch([record, ...queries]);
 }
 
 export async function startBoardAsset(code: string, token: string, input: Record<string, unknown>) {
@@ -155,6 +195,8 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (!box || typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0) {
     throw new RequestError(400, "Emplacement du média invalide.");
   }
+  const aspect = readBoardAspect(input.aspect);
+  if (input.aspect !== undefined && aspect === null) throw new RequestError(400, "Proportions du média invalides.");
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -177,22 +219,28 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
 
   const now = Date.now();
   const expiry = isGif ? null : now + Math.ceil((duration as number) * 1000) + videoGrace;
-  const item: BoardImage | BoardVideo = expiry === null ? { id, kind: "image", box, mime: "image/gif" }
-    : { id, kind: "video", box, duration: duration as number, expiresAt: expiry };
+  const visual = { id, box, ...(aspect === null ? {} : { aspect }) };
+  const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
+    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry };
   const expectedData = JSON.stringify(item);
   const db = getDb();
   const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;
   const matchingItem = `"code" = ? AND "id" = ? AND "created_at" = ? AND "data" = ?`;
   const attached = `EXISTS (SELECT 1 FROM room_board_items WHERE ${matchingItem})`;
   const currentGeneration = `(SELECT board_generation FROM rooms WHERE code = ?) = ?`;
+  const watching = isGif ? sql`1`
+    : and(sql`json_extract(${boardItems.data}, '$.expiresAt') > ${now}`, unfinishedViewers(boardItems.code, boardItems.id, now));
+  const capacity = dialect.sqlToQuery(sql`
+    (SELECT COUNT(*) FROM ${boardItems}
+      WHERE ${boardItems.code} = ${code} AND ${boardItems.kind} = ${item.kind} AND ${watching}) < ${isGif ? 20 : 3}
+  `);
   const [inserted, roomUpdate, ready] = await db.$client.batch([
     db.$client.prepare(`
       INSERT OR IGNORE INTO room_board_items ("code", "id", "kind", "created_at", "data", "writer", "revision")
       SELECT ?, ?, ?, ?, ?, ?, (SELECT board_revision + 1 FROM rooms WHERE code = ?)
       WHERE ${currentGeneration} AND EXISTS (SELECT 1 FROM room_board_assets WHERE ${pending})
-        AND (SELECT COUNT(*) FROM room_board_items WHERE "code" = ? AND "kind" = ?
-          AND ("kind" != 'video' OR json_extract("data", '$.expiresAt') > ?)) < ?
-    `).bind(code, id, item.kind, now, expectedData, token, code, code, generation, id, code, now, code, item.kind, now, isGif ? 20 : 3),
+        AND ${capacity.sql}
+    `).bind(code, id, item.kind, now, expectedData, token, code, code, generation, id, code, now, ...capacity.params),
     db.$client.prepare(`
       UPDATE rooms SET board_revision = board_revision + 1, active_at = max(coalesce(active_at, 0), ?)
       WHERE "code" = ? AND board_generation = ? AND ${attached}

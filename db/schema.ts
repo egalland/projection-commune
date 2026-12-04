@@ -103,3 +103,10 @@ export const boardAssets = sqliteTable("room_board_assets", {
   index("room_board_assets_room").on(table.code, table.status),
   index("room_board_assets_expiry").on(table.status, table.expiresAt),
 ]);
+
+export const boardVideoViews = sqliteTable("room_board_video_views", {
+  assetId: text("asset_id").notNull().references(() => boardAssets.id, { onDelete: "cascade" }),
+  token: text().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.assetId, table.token] }),
+]);

@@ -12,8 +12,9 @@ export const boardColors = ["#dcff87", "#ffffff", "#ff8ac4", "#86dbff", "#ffb46f
 export type BoardPoint = [number, number];
 export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
-export type BoardImage = { id: string; kind: "image"; box: BoardBox; angle?: number; mime?: "image/gif" };
-export type BoardVideo = { id: string; kind: "video"; box: BoardBox; angle?: number; expiresAt: number; duration: number };
+type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number };
+export type BoardImage = BoardMediaFrame & { id: string; kind: "image"; mime?: "image/gif" };
+export type BoardVideo = BoardMediaFrame & { id: string; kind: "video"; expiresAt: number; duration: number };
 export type BoardEraser = { id: string; kind: "erase"; points: BoardPoint[]; width: number };
 export type BoardInk = (BoardStroke | BoardEraser) & { gesture?: string };
 export type BoardItem = (BoardInk | BoardImage | BoardVideo) & { at?: number };
@@ -34,4 +35,9 @@ export function readBoardBox(input: unknown): BoardBox | null {
   if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w < 8 || h < 8
     || x + w > boardScale || y + h > boardScale) return null;
   return { x, y, w, h };
+}
+
+export function readBoardAspect(input: unknown): number | null {
+  return typeof input === "number" && Number.isFinite(input) && input >= 1 / boardScale && input <= boardScale
+    ? input : null;
 }

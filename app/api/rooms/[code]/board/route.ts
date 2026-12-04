@@ -2,7 +2,7 @@ import { and, asc, eq, gt, sql, type SQL } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
-import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardBox, type BoardItem } from "@/lib/room-board";
+import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardAspect, readBoardBox, type BoardItem } from "@/lib/room-board";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
@@ -135,13 +135,15 @@ export async function POST(request: Request, { params }: Context) {
       mutation = sql`DELETE FROM ${boardItems} WHERE ${scope} AND ${validGeneration}`;
     } else if (action === "move") {
       const box = readBoardBox(input.box);
-      if (!box) throw new RequestError(400, "Dimensions de l’image invalides.");
+      const aspect = readBoardAspect(input.aspect);
+      if (!box || (input.aspect !== undefined && aspect === null)) throw new RequestError(400, "Dimensions du média invalides.");
       const angle = input.angle;
       if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
-        throw new RequestError(400, "Rotation de l’image invalide.");
+        throw new RequestError(400, "Rotation du média invalide.");
       }
       const withBox = sql`json_set(${boardItems.data}, '$.box', json(${JSON.stringify(box)}))`;
-      const data = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
+      const withAngle = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
+      const data = aspect === null ? withAngle : sql`json_set(${withAngle}, '$.aspect', ${aspect})`;
       mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision}
         WHERE ${scope} AND ("kind" = 'image' OR ("kind" = 'video' AND json_extract("data", '$.expiresAt') > ${now}))
         AND ${validGeneration}`;
@@ -151,9 +153,10 @@ export async function POST(request: Request, { params }: Context) {
       let item: BoardItem;
       if (action === "image") {
         const box = readBoardBox(input.box);
-        if (!box) throw new RequestError(400, "Dimensions de l’image invalides.");
+        const aspect = readBoardAspect(input.aspect);
+        if (!box || (input.aspect !== undefined && aspect === null)) throw new RequestError(400, "Dimensions de l’image invalides.");
         image = readImage(input.image);
-        item = { id, kind: "image", box };
+        item = { id, kind: "image", box, ...(aspect === null ? {} : { aspect }) };
       } else if (action === "stroke" || action === "erase") {
         const { points, color, width, gesture } = input;
         if (!Array.isArray(points) || !points.length || points.length > boardMaxPoints

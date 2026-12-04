@@ -78,6 +78,13 @@
       "when": 1796389434578,
       "tag": "0010_board_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796390333328,
+      "tag": "0011_board_video_views",
+      "breakpoints": true
     }
   ]
 }

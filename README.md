@@ -26,9 +26,9 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Le crayon et la gomme désactivent la sélection de médias et de texte pendant le geste. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
 
-Dépose une image, un GIF animé ou une vidéo directement à l’endroit voulu sur le calque, ou ajoute un fichier depuis les outils du calque. Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations sont partagées en direct.
+Dépose une image, un GIF animé ou une vidéo directement à l’endroit voulu sur le calque, ou ajoute un fichier depuis les outils du calque. Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations sont partagées en direct et le média garde ses proportions quand la taille de la fenêtre change, même après un étirement.
 
-Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Pour chaque participant, elles se lancent une seule fois avec le son puis disparaissent à la fin. Si le navigateur demande une interaction, clique sur **Lire avec le son**.
+Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Pour chaque participant, elles se lancent une seule fois avec le son puis disparaissent à la fin. Une vidéo libère sa place dès que tous les participants actifs l’ont terminée ou fermée. Si le navigateur demande une interaction, clique sur **Lire avec le son**.
 
 ## Partager un film avec VLC direct
 

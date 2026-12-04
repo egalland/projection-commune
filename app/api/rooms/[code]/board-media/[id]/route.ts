@@ -1,4 +1,4 @@
-import { boardAssetAccess, cancelBoardAsset, finishBoardAsset, putBoardAssetPart, streamBoardAsset } from "@/lib/room-board-assets";
+import { boardAssetAccess, cancelBoardAsset, finishBoardAsset, finishBoardVideoView, putBoardAssetPart, streamBoardAsset } from "@/lib/room-board-assets";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
 type Context = { params: Promise<{ code: string; id: string }> };
@@ -27,6 +27,10 @@ export async function POST(request: Request, { params }: Context) {
     const input = await readInput(request, 16384);
     if (input.action === "access") return await boardAssetAccess(code, id, token);
     if (input.action === "finish") return Response.json(await finishBoardAsset(code, id, token, input), { headers });
+    if (input.action === "played") {
+      await finishBoardVideoView(code, id, token);
+      return new Response(null, { status: 204, headers });
+    }
     throw new RequestError(400, "Action inconnue.");
   } catch (error) { return fail(error); }
 }

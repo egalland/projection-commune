@@ -1046,6 +1046,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-video-player, .room-board-video { display: block; width: 100%; height: 100%; }
 .room-board-video-player { position: relative; }
 .room-board-video { object-fit: fill; pointer-events: none; background: #0b0d16; }
+.room-board-image:not([data-aspect]) .room-board-video { object-fit: contain; }
 .room-board-video-status {
   position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center;
   gap: 5px; padding: 4px; background: #10132685; color: #f0f3ff; font-size: 12px;
