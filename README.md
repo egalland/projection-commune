@@ -30,7 +30,7 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 Chaque participant doit avoir accès au titre. Le service de streaming assure la diffusion et gère le son et les sous-titres de chacun.
 
-Sur Prime Video, ouvre le petit volet **La commune** pour ajouter le titre affiché ou ouvrir celui sélectionné dans le salon. Pendant la lecture, les actions se replient dans le volet.
+Sur Prime Video et Netflix, clique sur la pastille **LC** pour ajouter le titre affiché ou ouvrir celui sélectionné dans le salon. Le volet se replie au démarrage ou au changement de vidéo. Échap ou un clic à côté le referme aussi.
 
 ## Regarder un live ou une rediffusion Twitch
 

@@ -24,8 +24,7 @@
   const status = document.createElement("span");
   status.className = "projection-prime-status";
   status.setAttribute("role", "status");
-  const drawer = netflix ? null : createPrimeDrawer();
-  if (!drawer) panel.append(status, add, resume);
+  const drawer = createDrawer();
 
   let room;
   let timeSample = 0;
@@ -48,7 +47,7 @@
   let drawerPlayerEvents;
   let drawerTitleId;
 
-  function createPrimeDrawer() {
+  function createDrawer() {
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "projection-prime-toggle";
@@ -72,7 +71,7 @@
   }
 
   function setDrawerOpen(open, restoreFocus = false) {
-    if (!drawer || drawer.body.hidden === !open) return;
+    if (drawer.body.hidden === !open) return;
     const focusWasInside = drawer.body.contains(document.activeElement);
     drawer.body.hidden = !open;
     drawer.toggle.setAttribute("aria-expanded", String(open));
@@ -80,16 +79,19 @@
     if (!open && restoreFocus && focusWasInside) drawer.toggle.focus({ preventScroll: true });
   }
 
-  function primeCatalogue() {
-    if (netflix) return false;
+  function cataloguePage() {
     let path = location.pathname.split("/").filter(Boolean);
+    if (netflix) {
+      if (/^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(path[0] ?? "")) path = path.slice(1);
+      return !path.length || ["browse", "search", "latest", "my-list"].includes(path[0]);
+    }
     if (path[0] === "-" && /^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(path[1] ?? "")) path = path.slice(2);
     if (path[0] === "region" && /^(?:na|eu|fe)$/.test(path[1] ?? "")) path = path.slice(2);
     return !path.length || ["storefront", "home"].includes(path[0]) || path.slice(0, 3).join("/") === "gp/video/storefront";
   }
 
   function watchDrawerPlayer(player) {
-    if (!drawer || player === observedPlayer) return;
+    if (player === observedPlayer) return;
     drawerPlayerEvents?.abort();
     if (!player) return;
     setDrawerOpen(false, true);
@@ -230,29 +232,27 @@
   }
 
   function render(title = currentTitle()) {
-    const selected = drawer && primeTitle(room?.current?.url ?? "");
-    const roomTitle = selected && selected.id !== title?.id ? selected : null;
-    if (drawer && title?.id !== drawerTitleId) {
+    const selected = parseTitle(room?.current?.url ?? "");
+    const roomTitle = selected && (selected.id !== title?.id || netflix && selected.watch && !title?.watch) ? selected : null;
+    if (title?.id !== drawerTitleId) {
       drawerTitleId = title?.id;
       setDrawerOpen(false, true);
     }
-    if (!title && !(roomTitle && primeCatalogue())) {
+    if (!title && !(roomTitle && cataloguePage())) {
       panel.remove();
       setDrawerOpen(false);
       return;
     }
-    const fullscreen = drawer && document.fullscreenElement;
+    const fullscreen = document.fullscreenElement;
     const mount = fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement)
       && observedPlayer && fullscreen.contains(observedPlayer) ? fullscreen : document.body;
     if (mount && panel.parentElement !== mount) mount.append(panel);
-    if (drawer) {
-      panel.toggleAttribute("data-player", Boolean(observedPlayer));
-      drawer.roomTitle.hidden = !roomTitle;
-      if (roomTitle) {
-        if (drawer.roomTitle.href !== roomTitle.url) drawer.roomTitle.href = roomTitle.url;
-      } else drawer.roomTitle.removeAttribute("href");
-      add.hidden = !title;
-    }
+    panel.toggleAttribute("data-player", Boolean(observedPlayer));
+    drawer.roomTitle.hidden = !roomTitle;
+    if (roomTitle) {
+      if (drawer.roomTitle.href !== roomTitle.url) drawer.roomTitle.href = roomTitle.url;
+    } else drawer.roomTitle.removeAttribute("href");
+    add.hidden = !title;
     const linked = matches(title);
     const savedClip = linked ? room.current : title && room?.entries?.find((entry) => entry.id === title.id);
     const canUseWatchLink = netflix && title?.watch && savedClip && netflixTitle(savedClip.url)?.watch === false;
@@ -456,7 +456,7 @@
     const epoch = association;
     try {
       const title = reviewPlayer();
-      if (title || primeCatalogue()) {
+      if (title || cataloguePage()) {
         const reply = await message("status", { active: Boolean(video && matchesPlayer(title)), key: room?.current?.key });
         if (epoch === association) {
           accept(reply);
@@ -495,22 +495,20 @@
     if (session.blocked) playRemote(session);
     else void video.play().catch(() => notify(`Utilise le bouton Lecture de ${service}.`));
   });
-  if (drawer) {
-    drawer.toggle.addEventListener("click", () => setDrawerOpen(drawer.body.hidden));
-    document.addEventListener("fullscreenchange", () => {
-      setDrawerOpen(false, true);
-      reviewPlayer();
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || drawer.body.hidden) return;
-      const focused = panel.contains(document.activeElement);
-      setDrawerOpen(false, true);
-      if (focused) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }, true);
-  }
+  drawer.toggle.addEventListener("click", () => setDrawerOpen(drawer.body.hidden));
+  document.addEventListener("fullscreenchange", () => {
+    setDrawerOpen(false, true);
+    reviewPlayer();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || drawer.body.hidden) return;
+    const focused = panel.contains(document.activeElement);
+    setDrawerOpen(false, true);
+    if (focused) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || panel.contains(event.target)) return;
     setDrawerOpen(false);

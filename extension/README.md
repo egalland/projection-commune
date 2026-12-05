@@ -19,7 +19,7 @@ Chaque participant associe son extension au même salon. Sur Prime Video ou Netf
 
 Chacun lance le même titre depuis sa propre session. L’extension synchronise la lecture, la pause et la position avec le salon. Le lecteur du service conserve ses commandes de volume, de pistes audio et de sous-titres. Le chat reste disponible dans l’onglet La commune.
 
-Sur Prime Video, clique sur le petit volet **La commune** pour retrouver les actions **Ajouter au salon** et **Ouvrir le titre du salon** lorsque le salon a sélectionné un autre titre. Le volet se replie pendant la lecture. Échap ou un clic à côté le referme aussi.
+Sur Prime Video et Netflix, clique sur la pastille **LC** pour retrouver **Ajouter au salon**. Le volet propose aussi **Ouvrir le titre du salon** pour rejoindre le film ou l’épisode sélectionné. Il se replie au démarrage ou au changement de vidéo. Échap ou un clic à côté le referme aussi.
 
 ## Mettre à jour l’extension
 
