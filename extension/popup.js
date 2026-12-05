@@ -12,7 +12,7 @@ const addCurrent = document.getElementById("add-current");
 const sourceLabels = new Map([
   ["extension", "Extension"], ["salon", "Ajout dans le salon"], ["youtube-playlist", "Playlist YouTube"],
 ]);
-const providerLabels = { prime: "Prime Video", netflix: "Netflix" };
+const providerLabels = { prime: "Prime Video", netflix: "Netflix", twitch: "Twitch" };
 let connected = false;
 let displayed = "";
 let revision = 0;

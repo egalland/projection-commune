@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
 import { availableRates, clipStream, fileRates, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
-  primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, videoId, videoLink,
+  primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, twitchLink, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot, type StreamingProvider } from "./projection";
 
 export class RequestError extends Error {
@@ -66,11 +66,11 @@ async function roomRow(code: string) {
 }
 
 function youtubeClip(clip: Clip) {
-  return !clip.file && !clip.direct && !clip.prime && !clip.netflix;
+  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch;
 }
 
 function canControlPlayback(state: Salon, host: boolean) {
-  return host || state.control === "all" || Boolean(state.current?.file || state.current?.direct || clipStream(state.current));
+  return host || state.control === "all" || Boolean(state.current?.file || state.current?.direct || state.current?.twitch || clipStream(state.current));
 }
 
 function streamingAction(action: unknown): StreamingProvider | undefined {
@@ -205,8 +205,13 @@ async function clipFor(input: unknown, name: string, action: unknown, titleInput
     }
   }
   if (provider) throw new RequestError(400, `Colle le lien d’un titre ${streamingLabels[provider]}.`);
+  const twitch = action === "add" && typeof input === "string" ? twitchLink(input) : null;
+  if (twitch) return {
+    ...twitch, key: crypto.randomUUID(), by: name, votes: [],
+    title: twitch.twitch.kind === "live" ? `Twitch · ${twitch.id}` : `Rediffusion Twitch · ${twitch.id}`,
+  };
   const video = typeof input === "string" ? videoLink(input) : null;
-  if (!video) throw new RequestError(400, "Colle un lien YouTube, Prime Video ou Netflix.");
+  if (!video) throw new RequestError(400, "Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
   const title = await getYoutubeTitle(video.id) || youtubeFallbackTitle(video.id);
   return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
 }
@@ -231,6 +236,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const now = Math.max(Date.now(), state.playback.changed + 1);
   const provider = streamingAction(input.action);
   const stream = clipStream(state.current);
+  const twitchLive = state.current?.twitch?.kind === "live";
   const canControl = canControlPlayback(state, host);
   const requiresControl = ["playback", "prime-playback", "netflix-playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
@@ -268,6 +274,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "netflix-add":
     case "add": {
       if (!clip || (youtubeClip(clip) && containsVideo(clip.id))) return false;
+      const twitchKind = clip.twitch?.kind;
+      if (twitchKind && state.playlist.some((entry) => entry.twitch?.kind === twitchKind && entry.id === clip.id)) return false;
       if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
       const addedStream = clipStream(clip);
       const activate = Boolean(provider && input.activate === true && canControl);
@@ -381,10 +389,11 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (provider && (stream?.provider !== provider
         || (typeof input.playing !== "boolean" && (typeof input.position !== "number" || !Number.isFinite(input.position))))) return false;
       if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
+      if (twitchLive && (typeof input.playing !== "boolean" || input.playing === state.playback.playing)) return false;
       state.playback = {
         rate: state.playback.rate,
         changed: now,
-        position: typeof input.position === "number" && Number.isFinite(input.position)
+        position: twitchLive ? 0 : typeof input.position === "number" && Number.isFinite(input.position)
           ? Math.min(stream?.duration ?? 43200, Math.max(0, input.position))
           : positionAt(state.playback, now),
         playing: typeof input.playing === "boolean" ? input.playing : state.playback.playing,
@@ -398,7 +407,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       const next = nextPlaylistClip(state.playlist, state.current?.key);
       if (!next) {
         if (!ending) return false;
-        const duration = typeof input.duration === "number" && Number.isFinite(input.duration) ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
+        const duration = twitchLive ? 0 : typeof input.duration === "number" && Number.isFinite(input.duration)
+          ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
         state.playback = { ...state.playback, changed: now, position: duration, playing: false };
         return true;
       }
@@ -455,7 +465,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "message": {
       const body = label(input.body, 400);
       if (!body) return false;
-      const mark = input.mark === true && state.current
+      const mark = input.mark === true && state.current && !twitchLive
         ? { key: state.current.key, position: positionAt(state.playback, now) }
         : undefined;
       state.messages = [...state.messages, { id: crypto.randomUUID(), author: name, body, at: now, mark }].slice(-60);

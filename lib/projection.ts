@@ -9,6 +9,7 @@ export type ClipSource = keyof typeof clipSources;
 export const streamingLabels = { prime: "Prime Video", netflix: "Netflix" } as const;
 export type StreamingProvider = keyof typeof streamingLabels;
 type StreamingVideo = { url: string; duration?: number };
+type TwitchVideo = { kind: "live" | "video"; url: string };
 
 export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
@@ -16,6 +17,7 @@ export type Clip = {
   file?: { expiresAt: number };
   prime?: StreamingVideo;
   netflix?: StreamingVideo;
+  twitch?: TwitchVideo;
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
     subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };
 };
@@ -61,7 +63,7 @@ export function youtubeFallbackTitle(id: string) {
 }
 
 export function needsYoutubeTitle(clip: Clip) {
-  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && videoId.test(clip.id) &&
+  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch && videoId.test(clip.id) &&
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -145,6 +147,38 @@ export function netflixLink(input: string): { id: string; url: string } | null {
   }
 }
 
+const twitchSiteRoutes = new Set([
+  "activate", "bits", "clip", "clips", "collections", "communities", "creatorcamp", "dashboard", "directory",
+  "downloads", "drops", "following", "friends", "inventory", "jobs", "login", "moderator", "p", "popout",
+  "prime", "products", "search", "settings", "signup", "store", "subscriptions", "turbo", "videos", "wallet",
+]);
+
+function linkStart(value: string) {
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
+  const start = /^\d+$/.test(value) ? Number(value) : Number(match?.[1] || 0) * 3600 + Number(match?.[2] || 0) * 60 + Number(match?.[3] || 0);
+  return Math.min(start, 43200);
+}
+
+export function twitchLink(input: string): { id: string; start: number; twitch: TwitchVideo } | null {
+  const clean = input.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(clean) ? clean : `https://${clean}`);
+    if (url.protocol !== "https:" || url.port || url.username || url.password
+      || !["twitch.tv", "www.twitch.tv", "m.twitch.tv"].includes(url.hostname)) return null;
+    const video = /^\/videos\/([1-9]\d{0,19})\/?$/i.exec(url.pathname);
+    if (video) {
+      const id = video[1];
+      const start = linkStart(url.searchParams.get("t") || url.searchParams.get("time") || "");
+      return { id, start, twitch: { kind: "video", url: `https://www.twitch.tv/videos/${id}${start ? `?t=${start}s` : ""}` } };
+    }
+    const channel = /^\/([a-z0-9_]{2,25})\/?$/i.exec(url.pathname)?.[1]?.toLowerCase();
+    if (!channel || twitchSiteRoutes.has(channel)) return null;
+    return { id: channel, start: 0, twitch: { kind: "live", url: `https://www.twitch.tv/${channel}` } };
+  } catch {
+    return null;
+  }
+}
+
 export function videoLink(input: string): { id: string; start: number } | null {
   const clean = input.trim();
   if (/^[A-Za-z0-9_-]{11}$/.test(clean)) return { id: clean, start: 0 };
@@ -160,9 +194,7 @@ export function videoLink(input: string): { id: string; start: number } | null {
     }
     if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
     const value = url.searchParams.get("t") || url.searchParams.get("start") || new URLSearchParams(url.hash.slice(1)).get("t") || "";
-    const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
-    const start = /^\d+$/.test(value) ? Number(value) : Number(match?.[1] || 0) * 3600 + Number(match?.[2] || 0) * 60 + Number(match?.[3] || 0);
-    return { id, start: Math.min(start, 43200) };
+    return { id, start: linkStart(value) };
   } catch {
     return null;
   }

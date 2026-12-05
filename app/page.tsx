@@ -5,12 +5,13 @@ import {
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, PenLine, Play, Plus, Puzzle,
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, videoLink,
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
 import { FilePlayer } from "./file-player";
+import { TwitchPlayer } from "./twitch-player";
 import { mediaRequest, uploadFilm } from "./file-upload";
 import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
@@ -58,7 +59,7 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
 }
 
 function Thumb({ clip, playable = false }: { clip: Clip; playable?: boolean }) {
-  const youtube = !clip.file && !clip.direct && !clipStream(clip);
+  const youtube = !clip.file && !clip.direct && !clip.twitch && !clipStream(clip);
   return <span className="thumb" aria-hidden="true">
     {!playable && (youtube ? <Play size={18}/> : <Film size={18}/>)}
     {youtube && <img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy"
@@ -68,15 +69,16 @@ function Thumb({ clip, playable = false }: { clip: Clip; playable?: boolean }) {
 }
 
 function clipLabel(clip: Clip) {
-  return clip.title?.trim() || clipStream(clip)?.label || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
+  return clip.title?.trim() || clipStream(clip)?.label || (clip.twitch ? "Twitch" : clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
 }
 
 function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
   const title = clipLabel(clip);
   const stream = clipStream(clip);
-  const source = clip.source ?? (clip.file || clip.direct || stream ? "salon" : undefined);
+  const source = clip.source ?? (clip.file || clip.direct || clip.twitch || stream ? "salon" : undefined);
   return <span className="clip-copy"><b title={title}>{title}</b><span className="clip-meta">
     {stream && <span className="clip-source" data-clip-source={stream.provider}>{stream.label}</span>}
+    {clip.twitch && <span className="clip-source" data-clip-source="twitch">{clip.twitch.kind === "live" ? "Twitch · Direct" : "Twitch · Rediffusion"}</span>}
     {source && <span className="clip-source" data-clip-source={source}>{clipSources[source]}</span>}
     <small>{current ? "En cours de lecture" : clip.by}</small>
   </span></span>;
@@ -113,6 +115,9 @@ export default function Page() {
   const [filmProgress, setFilmProgress] = useState<{ name: string; percent: number } | null>(null);
   const [fileVolume, setFileVolume] = useState(1);
   const [youtubeSound, setYoutubeSound] = useState<YoutubeSound | null>(null);
+  const [twitchSound, setTwitchSound] = useState<YoutubeSound | null>(null);
+  const [twitchFits, setTwitchFits] = useState(false);
+  const [twitchRetry, setTwitchRetry] = useState(0);
   const sound = youtubeSound ?? { level: 100, muted: false };
   const youtubeMuted = sound.muted || sound.level === 0;
   function changeYoutubeSound(next: YoutubeSound) {
@@ -142,6 +147,7 @@ export default function Page() {
   const queuedPlayback = useRef(Promise.resolve(true));
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
+  const stageSlot = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const filmUpload = useRef<{ code: string; controller: AbortController } | null>(null);
 
@@ -157,15 +163,18 @@ export default function Page() {
   const state = room?.state;
   const current = state?.current;
   const stream = clipStream(current);
+  const twitch = current?.twitch;
+  const twitchLive = twitch?.kind === "live";
+  const isTwitch = Boolean(twitch);
   const directHost = Boolean(current?.direct && vlcHostClip === current.key);
   const audioTracks = current?.direct?.audioTracks ?? [];
   const subtitleTracks = current?.direct?.subtitles ?? [];
   const audioTrack = directAudioChoice && directAudioChoice.clip === current?.key
     ? directAudioChoice.track : (audioTracks.find((track) => track.default) ?? audioTracks[0])?.id;
   const subtitleTrack = directSubtitleChoice && directSubtitleChoice.clip === current?.key ? directSubtitleChoice.track : undefined;
-  const embeddedControls = current && !current.file && !current.direct && !stream;
+  const embeddedControls = current && !current.file && !current.direct && !stream && !twitch;
   const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
-  const duration = stream ? stream.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
+  const duration = twitchLive ? 0 : stream ? stream.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
   const upcoming = nextPlaylistClip(playlistEntries, current?.key);
@@ -175,6 +184,21 @@ export default function Page() {
   const playing = state?.playback.playing ?? false;
   const playlistFree = Math.min(50 - queue.length + Number(!current && canControl), playlistLimit - playlistEntries.length);
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
+
+  const leaveRoomCinema = useEffectEvent(() => { void cinema.toggle(); });
+  useEffect(() => {
+    if (isTwitch && cinema.active) leaveRoomCinema();
+  }, [cinema.active, isTwitch]);
+
+  useLayoutEffect(() => {
+    const slot = stageSlot.current;
+    if (!isTwitch || !slot) return;
+    const measure = () => setTwitchFits(slot.clientWidth >= 400 && slot.clientHeight >= 300);
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    measure();
+    return () => observer.disconnect();
+  }, [isTwitch]);
 
   useEffect(() => {
     const list = playlistList.current;
@@ -399,7 +423,7 @@ export default function Page() {
       enter(result);
       entered = true;
       if (playlistLink(url) && joinNotice.current) openDialog("playlist");
-      else if ((videoLink(url) || primeVideoLink(url) || netflixLink(url)) && joinNotice.current) {
+      else if ((videoLink(url) || twitchLink(url) || primeVideoLink(url) || netflixLink(url)) && joinNotice.current) {
         const added = await request(result.snapshot.code, { action: "add", url });
         accept(added);
         setUrl("");
@@ -437,8 +461,8 @@ export default function Page() {
       } else openDialog("playlist");
       return;
     }
-    if (!videoLink(url) && !primeVideoLink(url) && !netflixLink(url)) {
-      setNotice("Colle un lien vers un titre YouTube, Prime Video ou Netflix.");
+    if (!videoLink(url) && !twitchLink(url) && !primeVideoLink(url) && !netflixLink(url)) {
+      setNotice("Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
       return;
     }
     if (!room) {
@@ -475,7 +499,7 @@ export default function Page() {
   function updatePlayback(position?: number, playing?: boolean) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
-    if (!currentRoom?.canControl || !clip) return;
+    if (!currentRoom?.canControl || !clip || clip.twitch?.kind === "live" && position !== undefined && playing === undefined) return;
     const seek = position === undefined ? null : {
       code: currentRoom.code, key: clip.key, position, at: Date.now(),
       playing: playing ?? currentRoom.state.playback.playing,
@@ -492,9 +516,10 @@ export default function Page() {
     });
   }
 
-  function nativePlayback(input: { position: number; playing?: boolean }, base: number) {
+  function nativePlayback(input: { position?: number; playing?: boolean }, base: number, key?: string) {
     const currentRoom = live.current;
     if (!currentRoom?.canControl || !currentRoom.state.current) return;
+    if (key && key !== currentRoom.state.current.key) return;
     sendPlayback({ action: "playback", key: currentRoom.state.current.key, base, ...input }, currentRoom.code);
   }
 
@@ -647,7 +672,7 @@ export default function Page() {
 
   return (
     <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}
-      surfaceRef={cinema.surface} cinema={cinema.active} cinemaControls={cinemaControls}>
+      surfaceRef={cinema.surface} cinema={cinema.active && !twitch} cinemaControls={cinemaControls}>
       <header className="topbar" data-signal-zone="header">
         <div className="nav shell">
           <a className="brand" href="/" onClick={(event) => { if (room) { event.preventDefault(); setNotice("Utilise Quitter pour revenir à l’accueil."); } }}>
@@ -677,12 +702,12 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag">{stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
+            <span className="source-tag">{twitch ? <><TvMinimalPlay size={20}/> Twitch</> : stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
               ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
 
-        {cinema.active && <nav className="cinema-panel-tools" aria-label="Panneaux du plein écran">
+        {cinema.active && !twitch && <nav className="cinema-panel-tools" aria-label="Panneaux du plein écran">
           <button type="button" className="button secondary" aria-pressed={cinemaChat} aria-controls="cinema-chat"
             title="Afficher ou masquer la discussion" onClick={() => setCinemaChat(!cinemaChat)}><MessageCircle size={17}/> <span>Chat</span></button>
           <button type="button" className="button secondary" aria-pressed={cinemaQueue} aria-controls="cinema-queue"
@@ -699,9 +724,26 @@ export default function Page() {
         <div className="layout">
           <div className="main-column">
             <section className="player-card" aria-label="Lecteur du salon">
-              <div className="stage-slot" data-embedded-controls={embeddedControls || undefined}
-                data-bitmap-captions={bitmapCaptions || undefined}><div className="stage" data-signal-zone="stage">
-                {current && stream ? <div className="empty-stage streaming-stage">
+              <div className="stage-slot" ref={stageSlot} data-twitch={twitch ? (twitchFits && !playerError ? "player" : "fallback") : undefined}
+                data-embedded-controls={embeddedControls || undefined}
+                data-bitmap-captions={bitmapCaptions || undefined}><div className="stage" data-signal-zone={twitch ? undefined : "stage"}>
+                {current && twitch ? (twitchFits && !playerError
+                  ? <TwitchPlayer key={`${current.key}/${twitchRetry}`} ref={player} clip={current}
+                    playback={state!.playback} offset={offset.current} canControl={canControl} sound={twitchSound} onSound={setTwitchSound}
+                    onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError}
+                    onNativePlayback={(input, base) => nativePlayback(input, base, current.key)}/>
+                  : <div className="empty-stage streaming-stage"><div className="stage-content">
+                    <strong>{clipLabel(current)}</strong>
+                    <span>{playerError || "Le lecteur Twitch a besoin de plus de place."}</span>
+                    {playerError
+                      ? <button className="button secondary" type="button" onClick={() => { setPlayerError(""); setTwitchRetry((value) => value + 1); }}>Relancer le lecteur</button>
+                      : <button className="button secondary" type="button" onClick={() => {
+                        const slot = stageSlot.current;
+                        if (!slot?.requestFullscreen || document.fullscreenElement === slot) return;
+                        void slot.requestFullscreen().catch(() => setNotice("Agrandis la fenêtre pour afficher le lecteur Twitch."));
+                      }}><Maximize size={16}/> Agrandir le lecteur</button>}
+                    <a className="button primary" href={twitch.url} target="_blank" rel="noopener noreferrer">Ouvrir sur Twitch <ExternalLink size={16}/></a>
+                  </div></div>) : current && stream ? <div className="empty-stage streaming-stage">
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="stage-content">
                     <strong>{clipLabel(current)}</strong>
@@ -745,10 +787,10 @@ export default function Page() {
                   <div className="stage-content">
                     <div className="stage-icon" aria-hidden="true"><Play size={38} fill="currentColor"/></div>
                     <strong>{room ? "À toi de lancer la séance" : "Le même écran. Où que tu sois."}</strong>
-                    <span>{room ? "Ajoute un lien YouTube, Prime Video ou Netflix, ou un fichier vidéo." : "Crée un salon et invite tes amis."}</span>
+                    <span>{room ? "Ajoute un lien vidéo ou un fichier." : "Crée un salon et invite tes amis."}</span>
                   </div>
                 </div>}
-                {current && <RoomVideoEffectTarget/>}
+                {current && !twitch && <RoomVideoEffectTarget/>}
               </div></div>
 
               {cinema.active && <div className="cinema-captions" ref={setCinemaCaptions}/>}
@@ -757,22 +799,27 @@ export default function Page() {
               <div className="playback-dock" ref={dock} data-dock-awake={dockAwake || undefined}>
               <div className="player-tools" data-signal-zone="player">
                 <button className="icon-btn play-control" type="button" title={playing ? "Mettre en pause" : "Lancer la lecture"} aria-label={playing ? "Mettre en pause" : "Lancer la lecture"} disabled={!current || !canControl || Boolean(playerError)} onClick={togglePlayback}>{playing ? <Pause size={21} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</button>
-                <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
-                <button className="icon-btn skip-ten" type="button" title="Avancer de 10 secondes" aria-label="Avancer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(10)}><RotateCw size={17}/> <small>10</small></button>
+                {!twitchLive && <>
+                  <button className="icon-btn skip-ten skip-back" type="button" title="Reculer de 10 secondes" aria-label="Reculer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(-10)}><RotateCw size={17}/> <small>10</small></button>
+                  <button className="icon-btn skip-ten" type="button" title="Avancer de 10 secondes" aria-label="Avancer de 10 secondes" disabled={!current || !canControl || Boolean(playerError)} onClick={() => adjustClock(10)}><RotateCw size={17}/> <small>10</small></button>
+                </>}
                 <button className="icon-btn next-control" type="button" title={upcoming ? `Vidéo suivante · ${upcoming.title}` : "Vidéo suivante"} aria-label="Vidéo suivante" disabled={!upcoming || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
-                <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
-                  disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>
+                {twitchLive ? <span className="twitch-live-label">Direct Twitch</span> :
+                  <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
+                    disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>}
                 {!stream && <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
                   const active = live.current?.state.playback;
                   if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
                 }}><RotateCw size={17}/></button>}
-                <button className="icon-btn cinema-toggle" type="button" aria-label={cinema.active ? "Quitter le plein écran" : "Plein écran du salon"}
+                {!twitch && <button className="icon-btn cinema-toggle" type="button" aria-label={cinema.active ? "Quitter le plein écran" : "Plein écran du salon"}
                   title={cinema.active ? "Quitter le plein écran" : "Plein écran avec les commandes du salon"}
-                  aria-pressed={cinema.active} onClick={toggleCinema}>{cinema.active ? <Minimize size={20}/> : <Maximize size={20}/>}</button>
+                  aria-pressed={cinema.active} onClick={toggleCinema}>{cinema.active ? <Minimize size={20}/> : <Maximize size={20}/>}</button>}
+                {twitch && <a className="icon-btn" href={twitch.url} target="_blank" rel="noopener noreferrer" aria-label="Ouvrir sur Twitch" title="Ouvrir sur Twitch"><ExternalLink size={18}/></a>}
+                {twitch && blocked && playing && !playerError && <span className="twitch-blocked" role="status">Clique sur Lecture dans Twitch.</span>}
                 {cinema.active && !cinemaControls && <button type="button" className="icon-btn" data-deposit-control
                   aria-label="Réafficher l’interface" title="Réafficher l’interface" onClick={() => setCinemaControls(true)}><Eye size={18}/></button>}
               </div>
-              {current && !stream && <div className="player-details" data-signal-zone="details">
+              {current && !stream && !twitch && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
                   <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2}
                     onChange={(event) => changeRate(Number(event.target.value))}>
@@ -842,9 +889,9 @@ export default function Page() {
             </section>
 
             <form id="cinema-add" data-signal-zone="video" className="add-video" onSubmit={addVideo} data-cinema-add-open={cinemaAdd || undefined}>
-              <label className="sr-only" htmlFor="video-url">Lien YouTube, Prime Video ou Netflix</label>
+              <label className="sr-only" htmlFor="video-url">Lien vidéo</label>
               <div className="add-row">
-                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube, Prime Video ou Netflix" maxLength={1024} required/>
+                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="YouTube, Twitch, Prime Video ou Netflix" maxLength={1024} required/>
                 <button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button>
                 {room && <button type="button" className="button secondary link-action"
                   title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
@@ -928,7 +975,7 @@ export default function Page() {
                 {room ? <form className="message-form" onSubmit={sendMessage}>
                   <div>
                     <input aria-label="Message" value={chat} onChange={(event) => setChat(event.target.value)} placeholder="Écris un message…" maxLength={400} required/>
-                    {current && <button type="button" className="icon-btn mark-button" aria-pressed={mark} title="Joindre la position de la vidéo" aria-label="Joindre la position de la vidéo" onClick={() => setMark(!mark)}><Clock3 size={17}/></button>}
+                    {current && !twitchLive && <button type="button" className="icon-btn mark-button" aria-pressed={mark} title="Joindre la position de la vidéo" aria-label="Joindre la position de la vidéo" onClick={() => setMark(!mark)}><Clock3 size={17}/></button>}
                     <button type="submit" className="button primary" disabled={sending || !chat.trim()} title="Envoyer" aria-label="Envoyer"><Send size={17}/></button>
                   </div>
                 </form> : <button className="button secondary panel-call" onClick={() => openDialog("create")}><Plus size={18}/> Créer un salon</button>}
@@ -1008,9 +1055,9 @@ export default function Page() {
                   <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
                   <div>
                     <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
-                    {(current?.file || current?.direct || stream) && <p>Tous les participants pilotent cette lecture.</p>}
+                    {(current?.file || current?.direct || stream || twitch) && <p>Tous les participants pilotent cette lecture.</p>}
                     {room?.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
-                      : !current?.file && !current?.direct && !stream && <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
+                      : !current?.file && !current?.direct && !stream && !twitch && <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
                     {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
                       onChange={(event) => void send({ action: "listing", listed: event.target.checked })}/> Visible dans la liste des salons</label>}
                   </div>
@@ -1028,7 +1075,7 @@ export default function Page() {
                   <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file"
                     disabled={Boolean(clip.file && clip.file.expiresAt <= Date.now())}
                     onClick={() => void send(clip.file || clip.direct ? { action: "replay-file", key: clip.key } :
-                      { action: "add", url: clipStream(clip)?.url ?? `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
+                      { action: "add", url: clip.twitch?.url ?? clipStream(clip)?.url ?? `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><Clock3 size={25}/></div><b>La séance commence</b><p>Retrouve ici les vidéos déjà passées.</p></div>}
               </div>}
               {settingsSection === "reactions" && <div className="settings-section reaction-panel" data-signal-zone="reactions">

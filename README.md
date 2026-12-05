@@ -7,7 +7,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 ## Créer un salon
 
 1. Crée un salon et partage son lien d’invitation.
-2. Ajoute un lien YouTube, Prime Video ou Netflix, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
+2. Ajoute un lien YouTube, Twitch, Prime Video ou Netflix, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
 3. Clique sur le titre ou la miniature d’une vidéo dans la playlist pour la lancer dans le salon. Au clavier, sélectionne la vidéo puis appuie sur Entrée ou Espace. La vidéo en cours est mise en évidence et la suivante se lance dans l’ordre de la liste.
 
 Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser les curseurs et les effets. Dans les réglages, **Voir mon style de curseur** affiche pour toi le style intégré ou le PNG choisi. **Partager mon curseur** contrôle sa visibilité pour les autres.
@@ -29,6 +29,12 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 3. Chacun ouvre le titre depuis le salon et lance la lecture sur Prime Video ou Netflix. L’extension synchronise lecture, pause et position dès que les lecteurs sont prêts. Vous pouvez aussi utiliser les commandes du salon et y garder la discussion ouverte.
 
 Chaque participant doit avoir accès au titre. Le service de streaming assure la diffusion et gère le son et les sous-titres de chacun.
+
+## Regarder un live ou une rediffusion Twitch
+
+Colle le lien d’une chaîne Twitch pour suivre son direct, ou un lien `twitch.tv/videos/…` pour une rediffusion. Le lecteur Twitch s’affiche dans le salon. Vous pouvez tous les deux mettre en pause et reprendre. Les rediffusions synchronisent aussi la position. Pour un direct, chaque lecteur suit le flux Twitch avec le délai de sa connexion.
+
+Sur une petite fenêtre, agrandis le lecteur ou utilise **Ouvrir sur Twitch**. Les liens YouTube Live de type `youtube.com/live/…` se collent dans le même champ et utilisent le lecteur YouTube.
 
 ## Dessiner dans le salon
 
