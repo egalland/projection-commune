@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "La commune",
-  "version": "1.3.0",
-  "description": "Ajoutez des vidéos YouTube à la playlist partagée de votre salon La commune.",
+  "version": "1.4.0",
+  "description": "Ajoutez des vidéos à la playlist de La commune et synchronisez vos lectures Prime Video.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
@@ -18,6 +18,12 @@
       "js": ["youtube.js"],
       "css": ["youtube.css"],
       "run_at": "document_end"
+    },
+    {
+      "matches": ["https://*.primevideo.com/*"],
+      "js": ["prime.js"],
+      "css": ["prime.css"],
+      "run_at": "document_idle"
     }
   ]
 }

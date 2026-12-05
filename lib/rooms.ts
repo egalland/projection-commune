@@ -2,7 +2,7 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, fileRates, needsYoutubeTitle, nextPlaylistClip, playlistLimit, positionAt, reactions, videoId, videoLink,
+import { availableRates, fileRates, needsYoutubeTitle, nextPlaylistClip, playlistLimit, positionAt, primeVideoFallbackTitle, primeVideoLink, reactions, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot } from "./projection";
 
 export class RequestError extends Error {
@@ -65,7 +65,11 @@ async function roomRow(code: string) {
 }
 
 function youtubeClip(clip: Clip) {
-  return !clip.file && !clip.direct;
+  return !clip.file && !clip.direct && !clip.prime;
+}
+
+function canControlPlayback(state: Salon, host: boolean) {
+  return host || state.control === "all" || Boolean(state.current?.file || state.current?.direct || state.current?.prime);
 }
 
 function parseState(raw: string): Salon {
@@ -108,7 +112,7 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
   const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
   return {
     code: room.code, now: Date.now(), version: room.version, host,
-    canControl: host || state.control === "all" || Boolean(state.current?.file || state.current?.direct),
+    canControl: canControlPlayback(state, host),
     people: people.filter((person) => person.token === token || Boolean(person.name)).map((person) => ({
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
@@ -174,9 +178,17 @@ async function getYoutubeTitle(id: string) {
   return "";
 }
 
-async function clipFor(input: unknown, name: string): Promise<Clip> {
+async function clipFor(input: unknown, name: string, action: unknown, titleInput: unknown): Promise<Clip> {
+  if (typeof input === "string" && action !== "playlist-add") {
+    const prime = primeVideoLink(input);
+    if (prime) return {
+      id: prime.id, prime: { url: prime.url }, start: 0, key: crypto.randomUUID(), by: name, votes: [],
+      title: label(titleInput, 160) || label(prime.title, 160) || primeVideoFallbackTitle(prime.id),
+    };
+  }
+  if (action === "prime-add") throw new RequestError(400, "Colle le lien d’un titre Prime Video.");
   const video = typeof input === "string" ? videoLink(input) : null;
-  if (!video) throw new RequestError(400, "Colle un lien vers une vidéo YouTube.");
+  if (!video) throw new RequestError(400, "Colle un lien vers une vidéo YouTube ou Prime Video.");
   const title = await getYoutubeTitle(video.id) || youtubeFallbackTitle(video.id);
   return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
 }
@@ -193,14 +205,14 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
   state.current = clip;
   state.rates = clip?.file || clip?.direct ? fileRates : [1];
   const rate = state.rates.includes(state.preferredRate) ? state.preferredRate : 1;
-  state.playback = { position: clip?.start || 0, playing: Boolean(clip && playing), changed: now, rate };
+  state.playback = { position: clip?.start || 0, playing: Boolean(clip && !clip.prime && playing), changed: now, rate };
 }
 
 function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean,
   clip?: Clip, direct?: Clip[], titles?: Map<string, string>) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
-  const canControl = host || state.control === "all" || Boolean(state.current?.file || state.current?.direct);
-  const requiresControl = ["playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
+  const canControl = canControlPlayback(state, host);
+  const requiresControl = ["playback", "prime-playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const key = input.action === "playlist-remove"
     ? state.playlist.find((entry) => youtubeClip(entry) && entry.id === input.video)?.key
@@ -232,12 +244,23 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       state.queue.push(clip);
       break;
     case "add-file":
+    case "prime-add":
     case "add":
       if (!clip || (youtubeClip(clip) && containsVideo(clip.id))) return false;
       if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
-      clip.source = "salon";
+      if (clip.prime) {
+        const existing = state.playlist.find((entry) => entry.prime && entry.id === clip.id);
+        if (existing) {
+          if (input.action !== "prime-add" || input.activate !== true || !canControl || state.current?.key === existing.key) return false;
+          state.queue = state.queue.filter((entry) => entry.key !== existing.key);
+          loadClip(state, existing, now, false);
+          break;
+        }
+      }
+      clip.source = input.action === "prime-add" ? "extension" : "salon";
       rememberClips([clip]);
-      if ((!state.current || (state.current.file && state.current.file.expiresAt <= now)) && (canControl || clip.file)) {
+      if ((!state.current || (state.current.file && state.current.file.expiresAt <= now)
+        || input.action === "prime-add" && input.activate === true) && (canControl || clip.file)) {
         loadClip(state, clip, now, false);
       }
       else {
@@ -285,7 +308,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       return updated;
     }
     case "video-info": {
-      if (!state.current || state.current.file || state.current.direct || state.current.key !== input.key) return false;
+      if (!state.current || !youtubeClip(state.current) || state.current.key !== input.key) return false;
       const title = label(input.title, 160);
       let changed = false;
       if (title && needsYoutubeTitle(state.current)) {
@@ -304,6 +327,19 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       }
       return changed;
     }
+    case "prime-info": {
+      const current = state.current;
+      if (!current?.prime || current.key !== input.key) return false;
+      const duration = typeof input.duration === "number" && Number.isFinite(input.duration) && input.duration >= 0.001 && input.duration <= 43200
+        ? Math.round(input.duration * 1000) / 1000 : current.prime.duration;
+      const title = current.title === primeVideoFallbackTitle(current.id) ? label(input.title, 160) || current.title : current.title;
+      if (duration === current.prime.duration && title === current.title) return false;
+      const prime = { ...current.prime, duration };
+      current.title = title;
+      current.prime = prime;
+      state.playlist = state.playlist.map((entry) => entry.key === current.key ? { ...entry, prime, title } : entry);
+      return true;
+    }
     case "rate": {
       if (!state.current || state.current.key !== input.key || typeof input.rate !== "number" || !state.rates.includes(input.rate)) return false;
       if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
@@ -312,14 +348,17 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       state.playback = { ...state.playback, position: positionAt(state.playback, now), changed: now, rate: input.rate };
       break;
     }
+    case "prime-playback":
     case "playback":
       if (!state.current || state.current.key !== input.key) return false;
+      if (input.action === "prime-playback" && (!state.current.prime
+        || (typeof input.playing !== "boolean" && (typeof input.position !== "number" || !Number.isFinite(input.position))))) return false;
       if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
       state.playback = {
         rate: state.playback.rate,
         changed: now,
         position: typeof input.position === "number" && Number.isFinite(input.position)
-          ? Math.min(43200, Math.max(0, input.position))
+          ? Math.min(state.current.prime?.duration ?? 43200, Math.max(0, input.position))
           : positionAt(state.playback, now),
         playing: typeof input.playing === "boolean" ? input.playing : state.playback.playing,
       };
@@ -423,9 +462,10 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     ]);
     return getRoom(code, token);
   }
-  const own = await db.select({ name: members.name }).from(members)
+  const own = await db.select({ name: members.name, seenAt: members.seenAt }).from(members)
     .where(and(eq(members.code, code), eq(members.token, token))).get();
-  if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
+  const fromPrime = input.action === "prime-add" || input.action === "prime-playback" || input.action === "prime-info";
+  if (!own || fromPrime && own.seenAt <= 0) throw new RequestError(403, "Rejoins le salon pour continuer.");
   if (input.action === "leave" || input.action === "presence") {
     const now = Date.now();
     const update = db.update(members)
@@ -445,7 +485,8 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
-  const clip = input.action === "add" || input.action === "playlist-add" ? await clipFor(input.url, own.name)
+  const clip = input.action === "add" || input.action === "playlist-add" || input.action === "prime-add"
+    ? await clipFor(input.url, own.name, input.action, input.title)
     : input.action === "add-file" && file && !Array.isArray(file) ? { ...file, by: own.name } : undefined;
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
   const direct = input.action === "add-direct" && Array.isArray(file)
@@ -468,7 +509,8 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const now = Date.now();
     const write = await db.update(rooms).set({
       version, state: JSON.stringify(state), updatedAt: now,
-      ...(input.action !== "video-info" && input.action !== "playlist-titles" ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
+      ...(input.action !== "video-info" && input.action !== "prime-info" && input.action !== "playlist-titles"
+        ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
     })
       .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();
     if (write) return snapshot({ ...latest, version }, token, state);

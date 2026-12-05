@@ -11,6 +11,7 @@ export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
   source?: ClipSource;
   file?: { expiresAt: number };
+  prime?: { url: string; duration?: number };
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
     subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };
 };
@@ -56,7 +57,7 @@ export function youtubeFallbackTitle(id: string) {
 }
 
 export function needsYoutubeTitle(clip: Clip) {
-  return !clip.file && !clip.direct && videoId.test(clip.id) &&
+  return !clip.file && !clip.direct && !clip.prime && videoId.test(clip.id) &&
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -90,6 +91,34 @@ export function playbackRateLabel(value: number) {
 }
 
 export const reactions = ["❤️", "😂", "🔥", "👏", "😮"];
+
+export function primeVideoFallbackTitle(id: string) {
+  return `Prime Video · ${id}`;
+}
+
+export function primeVideoLink(input: string): { id: string; url: string; title?: string } | null {
+  const clean = input.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(clean) ? clean : `https://${clean}`);
+    if (url.protocol !== "https:" || url.port || url.username || url.password
+      || !["primevideo.com", "www.primevideo.com"].includes(url.hostname)) return null;
+    let segments = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    if (segments[0] === "-" && /^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(segments[1] ?? "")) segments = segments.slice(2);
+    if (segments[0] === "region" && /^(?:na|eu|fe)$/.test(segments[1] ?? "")) segments = segments.slice(2);
+    if (segments.slice(0, 3).join("/") === "gp/video/detail") segments = segments.slice(3);
+    else if (segments[0] === "detail") segments = segments.slice(1);
+    else return null;
+    const isId = (value: string | undefined) => /^[a-z0-9]{10}$|^[a-z0-9]{20,40}$/i.test(value ?? "");
+    const slug = isId(segments[1]) ? segments[0] : undefined;
+    const rawId = slug ? segments[1] : segments[0];
+    if (!isId(rawId)) return null;
+    const id = rawId.toUpperCase();
+    const autoplay = url.searchParams.get("autoplay") === "1" ? "?autoplay=1" : "";
+    return { id, url: `https://www.primevideo.com/detail/${id}${autoplay}`, ...(slug ? { title: slug.replace(/[-_]+/g, " ") } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 export function videoLink(input: string): { id: string; start: number } | null {
   const clean = input.trim();

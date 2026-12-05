@@ -1,0 +1,26 @@
+.projection-prime {
+  position: fixed;
+  z-index: 2147483000;
+  inset: auto 16px 76px auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  max-width: calc(100vw - 32px);
+  color: #e8f4dc;
+  font: 700 13px/1.35 system-ui, sans-serif;
+}
+.projection-prime:has([hidden]) [hidden] { display: none; }
+.projection-prime button, .projection-prime-status {
+  padding: 8px 12px;
+  border: 1px solid #536449;
+  border-radius: 20px;
+  font: inherit;
+  box-shadow: 0 4px 14px #0007;
+}
+.projection-prime button { background: #dafa86; color: #17200d; cursor: pointer; }
+.projection-prime button:hover { background: #ebffb1; }
+.projection-prime button:disabled { background: #233318; color: #dafa86; cursor: default; }
+.projection-prime button:focus-visible { outline: 2px solid #dafa86; outline-offset: 3px; }
+.projection-prime-status { background: #172118ee; }

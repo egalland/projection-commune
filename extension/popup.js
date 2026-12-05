@@ -74,6 +74,13 @@ function render(room, linked = false) {
       badge.textContent = source;
       title.append(document.createElement("br"), badge);
     }
+    if (clip.prime) {
+      const badge = document.createElement("span");
+      badge.className = "clip-source";
+      badge.dataset.source = "prime-video";
+      badge.textContent = "Prime Video";
+      title.append(source ? " " : document.createElement("br"), badge);
+    }
     if (clip.key === room.currentKey) {
       const current = document.createElement("small");
       current.textContent = "Vidéo en cours";

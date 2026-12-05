@@ -1,0 +1,422 @@
+(() => {
+  const playerSelector = "#dv-web-player, #dv-web-player-container, .atvwebplayersdk-player-container, [data-testid='video-player']";
+  const adSelector = ".atvwebplayersdk-ad-timer, .atvwebplayersdk-ad-indicator, [data-testid*='ad-countdown'], [data-testid*='ad-timer'], [data-testid*='ad-badge']";
+  const previewSelector = "[data-testid*='trailer'], [data-testid*='preview'], [class*='trailer-player'], [class*='preview-player']";
+  const titleStorage = "projection-prime-last-title";
+  const tokenPattern = /^(?:[A-Z0-9]{10}|[A-Z0-9]{20,40})$/i;
+  const panel = document.createElement("aside");
+  panel.className = "projection-prime";
+  panel.setAttribute("aria-label", "La commune sur Prime Video");
+  const add = document.createElement("button");
+  add.type = "button";
+  add.textContent = "Ajouter au salon";
+  const resume = document.createElement("button");
+  resume.type = "button";
+  resume.textContent = "Lancer la lecture synchronisée";
+  resume.hidden = true;
+  const status = document.createElement("span");
+  status.className = "projection-prime-status";
+  status.setAttribute("role", "status");
+  panel.append(status, add, resume);
+
+  let room;
+  let timeSample = 0;
+  let observedPlayer;
+  let chosenEpisode;
+  let video;
+  let videoEvents;
+  let session;
+  let polling = false;
+  let pollTimer;
+  let association = 0;
+  let writeTimer;
+  let queued;
+  let writing = false;
+  let adding = false;
+  let notice = "";
+  let noticeTimer;
+  let trailer = false;
+  let routePath = location.pathname;
+
+  function primeTitle(value) {
+    try {
+      const url = new URL(value, location.origin);
+      if (url.protocol !== "https:" || url.port || url.username || url.password
+        || !["primevideo.com", "www.primevideo.com"].includes(url.hostname)) return null;
+      let path = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+      if (path[0] === "-" && /^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(path[1] ?? "")) path = path.slice(2);
+      if (path[0] === "region" && /^(?:na|eu|fe)$/.test(path[1] ?? "")) path = path.slice(2);
+      if (path.slice(0, 3).join("/") === "gp/video/detail") path = path.slice(3);
+      else if (path[0] === "detail") path = path.slice(1);
+      else return null;
+      const part = tokenPattern.test(path[1] ?? "") ? path[1] : path[0];
+      if (!tokenPattern.test(part ?? "")) return null;
+      const id = part.toUpperCase();
+      const autoplay = url.searchParams.get("autoplay") === "1";
+      return { id, url: `https://www.primevideo.com/detail/${id}${autoplay ? "?autoplay=1" : ""}`, autoplay };
+    } catch { return null; }
+  }
+
+  function rememberTitle(title) {
+    try { sessionStorage.setItem(titleStorage, title.url); } catch { /* Storage is optional. */ }
+    return title;
+  }
+
+  function playerTitle() {
+    if (!observedPlayer?.isConnected || routePath !== location.pathname || inAdvertisement(observedPlayer)) return null;
+    for (const media of [observedPlayer, observedPlayer.closest(playerSelector)]) {
+      if (!media) continue;
+      const url = primeTitle(media.getAttribute("data-title-url") ?? "");
+      if (url) return url;
+      const id = media.getAttribute("data-title-id") ?? media.getAttribute("data-titleid");
+      if (tokenPattern.test(id ?? "")) return primeTitle(`/detail/${id}?autoplay=1`);
+    }
+    return null;
+  }
+
+  function currentTitle() {
+    const direct = primeTitle(location.href);
+    const playbackRoute = /\/(?:watch|player)(?:\/|$)/i.test(location.pathname);
+    if (!direct && !playbackRoute) {
+      try { sessionStorage.removeItem(titleStorage); } catch { /* Storage is optional. */ }
+      return null;
+    }
+    const mediaTitle = playerTitle();
+    if (mediaTitle) return rememberTitle(mediaTitle.id === direct?.id && direct.autoplay ? direct : mediaTitle);
+    if (chosenEpisode && observedPlayer && chosenEpisode.path === location.pathname) {
+      if (inAdvertisement(observedPlayer)) return chosenEpisode.title;
+      const { currentSrc, readyState } = observedPlayer;
+      if (chosenEpisode.confirmed) {
+        if (chosenEpisode.video === observedPlayer && chosenEpisode.src === currentSrc) return rememberTitle(chosenEpisode.title);
+        if (readyState >= 1) chosenEpisode = null;
+      } else if (readyState >= 1 && Date.now() - chosenEpisode.at < 45000
+        && (chosenEpisode.video !== observedPlayer || chosenEpisode.src !== currentSrc)) {
+        chosenEpisode = { ...chosenEpisode, video: observedPlayer, src: currentSrc, confirmed: true };
+        return rememberTitle(chosenEpisode.title);
+      }
+    }
+    if (direct) return rememberTitle(direct);
+    const canonical = primeTitle(document.querySelector("link[rel='canonical']")?.href ?? "");
+    if (canonical?.autoplay) return rememberTitle(canonical);
+    // Prime sometimes opens the player on a URL that does not repeat the title identifier.
+    try {
+      const remembered = primeTitle(sessionStorage.getItem(titleStorage) ?? "");
+      if (remembered?.autoplay) return remembered;
+    } catch { /* Continue with navigation metadata. */ }
+    return primeTitle(document.referrer) ?? canonical;
+  }
+
+  function displayTitle() {
+    const value = document.querySelector("meta[property='og:title']")?.content || document.querySelector("h1")?.textContent || document.title;
+    return value.replace(/^Prime Video\s*[:–-]\s*/i, "").trim().slice(0, 160);
+  }
+
+  function visible(element) {
+    return element.isConnected && !element.closest("[hidden]") && Boolean(element.getClientRects().length)
+      && (element.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true);
+  }
+
+  function findVideo() {
+    if (trailer) return null;
+    const candidates = Array.from(document.querySelectorAll("video"));
+    let best;
+    let bestScore = 0;
+    for (const candidate of candidates) {
+      if (!visible(candidate) || candidate.loop || candidate.closest(previewSelector)) continue;
+      const shell = candidate.closest(playerSelector);
+      const { width, height } = candidate.getBoundingClientRect();
+      if (!shell && (width < 240 || height < 120 || candidate.muted)) continue;
+      const score = width * height + (shell ? 10_000_000 : 0) + (candidate.readyState >= 1 ? 1_000_000 : 0)
+        + (!candidate.paused && !candidate.muted ? 500_000 : 0);
+      if (score > bestScore) { best = candidate; bestScore = score; }
+    }
+    return best;
+  }
+
+  function inAdvertisement(media = video) {
+    if (!media) return false;
+    const container = media.closest(playerSelector) || document;
+    return Array.from(container.querySelectorAll(adSelector)).some(visible);
+  }
+
+  function matches(title) {
+    if (!title || !room?.current) return false;
+    return title.id === (primeTitle(room.current.url)?.id ?? room.current.id?.toUpperCase());
+  }
+
+  function render(title = currentTitle()) {
+    if (!title) {
+      panel.remove();
+      return;
+    }
+    if (!panel.isConnected) document.body?.append(panel);
+    const linked = matches(title);
+    const alreadyAdded = linked || room?.entries?.some((entry) => primeTitle(entry.url ?? entry.prime?.url ?? "")?.id === title.id);
+    const addLabel = adding ? "Ajout…" : alreadyAdded ? "Ajouté au salon" : "Ajouter au salon";
+    if (add.textContent !== addLabel) add.textContent = addLabel;
+    add.disabled = adding || Boolean(alreadyAdded);
+    const canStart = Boolean(video && linked && session?.applied !== undefined && video.paused
+      && !room.playback.playing && !inAdvertisement());
+    const resumeLabel = session?.blocked ? "Lancer la lecture synchronisée" : "Démarrer ensemble";
+    if (resume.textContent !== resumeLabel) resume.textContent = resumeLabel;
+    resume.hidden = !linked || (!session?.blocked && !canStart);
+    const label = notice || (!room ? "Associe l’extension à un salon."
+      : !linked ? (observedPlayer && room.current ? "Ouvre le film ou l’épisode sélectionné dans le salon." : "")
+      : inAdvertisement() ? "Synchronisation après la publicité"
+      : session?.blocked ? "La lecture attend ton clic."
+      : video?.readyState >= 1 ? "Lecture synchronisée" : "Ouvre le lecteur Prime Video.");
+    if (status.textContent !== label) status.textContent = label;
+    status.hidden = !label;
+    panel.toggleAttribute("data-sync", Boolean(linked && video && !session?.blocked));
+  }
+
+  function notify(message) {
+    notice = message;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { notice = ""; render(); }, 4200);
+    render();
+  }
+
+  async function message(action, data = {}) {
+    const sentAt = performance.now();
+    const answer = await chrome.runtime.sendMessage({ action, ...data });
+    if (!answer?.ok) throw new Error(answer?.error || "Impossible de joindre La commune.");
+    return { result: answer.room ?? null, observedAt: (sentAt + performance.now()) / 2 };
+  }
+
+  function accept({ result, observedAt }) {
+    if (room && result?.code === room.code && result.version < room.version) return;
+    if (!result || room?.code !== result.code || room?.current?.key !== result.current?.key) {
+      queued = null;
+      session = null;
+    }
+    room = result;
+    timeSample = observedAt;
+  }
+
+  function attach(next) {
+    if (video === next) return;
+    videoEvents?.abort();
+    video = next;
+    session = null;
+    if (!video) return;
+    videoEvents = new AbortController();
+    const options = { signal: videoEvents.signal };
+    for (const event of ["play", "pause", "seeking", "seeked", "ended"]) video.addEventListener(event, handleMedia, options);
+    video.addEventListener("loadedmetadata", synchronize, options);
+  }
+
+  function playerPosition(playback) {
+    const elapsed = playback.playing ? Math.max(0, (room.now + performance.now() - timeSample - playback.changed) / 1000) : 0;
+    const target = Math.max(0, playback.position + elapsed * (playback.rate || 1));
+    return Math.min(Number.isFinite(video.duration) ? video.duration : target, target);
+  }
+
+  function playRemote(active) {
+    const expected = { value: true, until: performance.now() + 1800 };
+    active.playing = expected;
+    void video.play().then(() => { if (session === active) { active.blocked = false; render(); } })
+      .catch((error) => {
+        if (session !== active || active.playing !== expected) return;
+        active.playing = null;
+        if (error?.name === "NotAllowedError") active.blocked = true;
+        render();
+      });
+  }
+
+  function synchronize() {
+    if (!video || video.readyState < 1 || !matches(currentTitle()) || !room?.playback || trailer) return;
+    const { code, current, playback } = room;
+    if (!session) session = { ad: false, lastAlign: 0 };
+    const active = session;
+    if (inAdvertisement()) { active.ad = true; return; }
+    if (active.ad) {
+      active.ad = false;
+      active.applied = undefined;
+      active.seek = null;
+      active.playing = null;
+      active.localSeekUntil = 0;
+    }
+    if (queued || writing || active.localSeekUntil > performance.now()) return;
+    const duration = video.duration;
+    if (Number.isFinite(duration) && duration > 0 && active.duration !== duration) {
+      active.duration = duration;
+      void message("prime-info", { key: current.key, code, duration, title: displayTitle() }).catch(() => {
+        if (session === active) active.duration = undefined;
+      });
+    }
+    const now = performance.now();
+    const target = playerPosition(playback);
+    const changed = active.applied !== playback.changed;
+    const tolerance = changed || !playback.playing ? .3 : 1.8;
+    if (Math.abs(video.currentTime - target) > tolerance && (changed || now - active.lastAlign > 1300)) {
+      active.seek = { target, until: now + 2500 };
+      active.lastAlign = now;
+      video.currentTime = target;
+    }
+    active.applied = playback.changed;
+    if (Number.isFinite(playback.rate) && playback.rate > 0 && Math.abs(video.playbackRate - playback.rate) > .005) {
+      try { video.playbackRate = playback.rate; } catch { /* Prime may limit available speeds. */ }
+    }
+    const shouldPlay = playback.playing && (!Number.isFinite(duration) || target < duration - .04);
+    if (shouldPlay && video.paused && !active.blocked && !(active.playing?.value === true && active.playing.until > now)) {
+      playRemote(active);
+    } else if (!shouldPlay && (!video.paused || active.playing?.value === true)) {
+      active.playing = { value: false, until: now + 1800 };
+      video.pause();
+    }
+    if (!shouldPlay) active.blocked = false;
+  }
+
+  function queueChange(change) {
+    const { code, current } = room;
+    queued = { ...queued, ...change, code, key: current.key };
+    clearTimeout(writeTimer);
+    writeTimer = setTimeout(flushChange, 80);
+  }
+
+  async function flushChange() {
+    if (writing || !queued) return;
+    const change = queued;
+    queued = null;
+    if (room?.code !== change.code || room.current?.key !== change.key || !matches(currentTitle()) || trailer || inAdvertisement()) return;
+    writing = true;
+    const epoch = association;
+    try {
+      const result = await message("prime-control", { ...change, base: room.playback.changed });
+      if (epoch === association) accept(result);
+    } catch (error) {
+      if (epoch === association) notify(error.message);
+    } finally {
+      writing = false;
+      if (queued) void flushChange();
+      else { synchronize(); render(); }
+    }
+  }
+
+  function handleMedia(event) {
+    const active = session;
+    if (!active || active.applied === undefined || !matches(currentTitle()) || trailer || inAdvertisement() || active.ad) return;
+    const now = performance.now();
+    if (event.type === "seeking" || event.type === "seeked") {
+      const expected = active.seek && active.seek.until > now && Math.abs(video.currentTime - active.seek.target) < .75;
+      if (!expected && event.type === "seeking") active.localSeekUntil = now + 2500;
+      if (event.type === "seeked") {
+        active.seek = null;
+        active.localSeekUntil = 0;
+        if (!expected && Number.isFinite(video.currentTime)) queueChange({ position: video.currentTime });
+      }
+      return;
+    }
+    if (event.type === "ended") {
+      queueChange({ playing: false, position: video.currentTime });
+      return;
+    }
+    if (event.type === "pause" && (video.ended || video.seeking)) return;
+    const playing = event.type === "play";
+    const expected = active.playing?.value === playing && active.playing.until > now;
+    if (expected) { active.playing = null; return; }
+    if (active.blocked && playing && room.playback.playing) {
+      active.blocked = false;
+      return;
+    }
+    queueChange({ playing });
+  }
+
+  function reviewPlayer() {
+    if (routePath !== location.pathname) {
+      trailer = false;
+      routePath = location.pathname;
+      attach(null);
+    }
+    observedPlayer = primeTitle(location.href) || /\/(?:watch|player)(?:\/|$)/i.test(location.pathname) ? findVideo() : null;
+    const title = currentTitle();
+    attach(matches(title) ? observedPlayer : null);
+    synchronize();
+    render(title);
+    return title;
+  }
+
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    const epoch = association;
+    try {
+      const title = reviewPlayer();
+      if (title) {
+        const reply = await message("prime-status", { active: Boolean(video && matches(title)), key: room?.current?.key });
+        if (epoch === association) {
+          accept(reply);
+          reviewPlayer();
+        }
+      }
+    } catch { /* The next heartbeat can restore a temporary connection failure. */ }
+    finally {
+      polling = false;
+      const delay = video ? 450 : currentTitle() ? 1300 : 2100;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll, association !== epoch ? 0 : document.hidden ? Math.max(1300, delay) : delay);
+    }
+  }
+
+  function refresh() {
+    clearTimeout(pollTimer);
+    void poll();
+  }
+
+  add.addEventListener("click", async () => {
+    const title = currentTitle();
+    if (!title || adding) return;
+    adding = true;
+    render(title);
+    const epoch = association;
+    try {
+      const result = await message("prime-add", { url: title.url, title: displayTitle(), code: room?.code });
+      if (epoch === association) { accept(result); notify("Lien ajouté au salon."); }
+    } catch (error) {
+      if (epoch === association) notify(error.message);
+    } finally { adding = false; refresh(); }
+  });
+  resume.addEventListener("click", () => {
+    if (!video || !session || !matches(currentTitle()) || trailer || inAdvertisement()) return;
+    if (session.blocked) playRemote(session);
+    else void video.play().catch(() => notify("Utilise le bouton Lecture de Prime Video."));
+  });
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element) || panel.contains(event.target)) return;
+    const action = event.target.closest("button, a, [role='button']");
+    if (!action) return;
+    const label = action.getAttribute("aria-label") || action.getAttribute("title") || action.textContent || "";
+    if (/\btrailer\b|bande[- ]annonce/i.test(label)) {
+      trailer = true;
+      chosenEpisode = null;
+      attach(null);
+    } else {
+      const link = primeTitle(action.closest("a[href]")?.href ?? "");
+      if (link?.autoplay) {
+        trailer = false;
+        chosenEpisode = { title: link, path: location.pathname, at: Date.now(), video: observedPlayer, src: observedPlayer?.currentSrc };
+        rememberTitle(link);
+      } else if (/(?:play|watch|resume|regarder|lecture|reprendre)/i.test(label) && !action.closest(playerSelector)) {
+        trailer = false;
+        chosenEpisode = null;
+      }
+    }
+    refresh();
+  }, true);
+  window.addEventListener("popstate", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes["projection-room"]) return;
+    association++;
+    accept({ result: null, observedAt: 0 });
+    attach(null);
+    refresh();
+  });
+  chrome.runtime.onMessage.addListener((request, sender, respond) => {
+    if (request?.action !== "prime-page" || sender.id !== chrome.runtime.id) return;
+    const title = currentTitle();
+    respond(title ? { url: title.url, title: displayTitle() } : null);
+  });
+  void poll();
+})();
