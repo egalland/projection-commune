@@ -6,12 +6,16 @@ export const clipSources = {
   "youtube-playlist": "Playlist YouTube",
 } as const;
 export type ClipSource = keyof typeof clipSources;
+export const streamingLabels = { prime: "Prime Video", netflix: "Netflix" } as const;
+export type StreamingProvider = keyof typeof streamingLabels;
+type StreamingVideo = { url: string; duration?: number };
 
 export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
   source?: ClipSource;
   file?: { expiresAt: number };
-  prime?: { url: string; duration?: number };
+  prime?: StreamingVideo;
+  netflix?: StreamingVideo;
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
     subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };
 };
@@ -57,7 +61,7 @@ export function youtubeFallbackTitle(id: string) {
 }
 
 export function needsYoutubeTitle(clip: Clip) {
-  return !clip.file && !clip.direct && !clip.prime && videoId.test(clip.id) &&
+  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && videoId.test(clip.id) &&
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -92,8 +96,14 @@ export function playbackRateLabel(value: number) {
 
 export const reactions = ["❤️", "😂", "🔥", "👏", "😮"];
 
-export function primeVideoFallbackTitle(id: string) {
-  return `Prime Video · ${id}`;
+export function clipStream(clip?: Clip | null): (StreamingVideo & { provider: StreamingProvider; label: string }) | null {
+  if (clip?.prime) return { ...clip.prime, provider: "prime", label: streamingLabels.prime };
+  if (clip?.netflix) return { ...clip.netflix, provider: "netflix", label: streamingLabels.netflix };
+  return null;
+}
+
+export function streamingFallbackTitle(provider: StreamingProvider, id: string) {
+  return `${streamingLabels[provider]} · ${id}`;
 }
 
 export function primeVideoLink(input: string): { id: string; url: string; title?: string } | null {
@@ -115,6 +125,21 @@ export function primeVideoLink(input: string): { id: string; url: string; title?
     const id = rawId.toUpperCase();
     const autoplay = url.searchParams.get("autoplay") === "1" ? "?autoplay=1" : "";
     return { id, url: `https://www.primevideo.com/detail/${id}${autoplay}`, ...(slug ? { title: slug.replace(/[-_]+/g, " ") } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+export function netflixLink(input: string): { id: string; url: string } | null {
+  const clean = input.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(clean) ? clean : `https://${clean}`);
+    if (url.protocol !== "https:" || url.port || url.username || url.password
+      || !["netflix.com", "www.netflix.com"].includes(url.hostname)) return null;
+    const parts = /^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/)?(watch|title)\/([0-9]{6,12})\/?$/i.exec(url.pathname);
+    if (!parts) return null;
+    const [, route, id] = parts;
+    return { id, url: `https://www.netflix.com/${route.toLowerCase()}/${id}` };
   } catch {
     return null;
   }

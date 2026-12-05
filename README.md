@@ -7,7 +7,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 ## Créer un salon
 
 1. Crée un salon et partage son lien d’invitation.
-2. Ajoute un lien YouTube ou Prime Video, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
+2. Ajoute un lien YouTube, Prime Video ou Netflix, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
 3. Clique sur le titre ou la miniature d’une vidéo dans la playlist pour la lancer dans le salon. Au clavier, sélectionne la vidéo puis appuie sur Entrée ou Espace. La vidéo en cours est mise en évidence et la suivante se lance dans l’ordre de la liste.
 
 Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser les curseurs et les effets. Dans les réglages, **Voir mon style de curseur** affiche pour toi le style intégré ou le PNG choisi. **Partager mon curseur** contrôle sa visibilité pour les autres.
@@ -22,13 +22,13 @@ Le bouton affiche une coche sur les vidéos déjà présentes, même ajoutées d
 
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 
-## Regarder Prime Video ensemble
+## Regarder Prime Video ou Netflix ensemble
 
-1. Installe l’extension La commune **1.4.0** ou une version plus récente dans le navigateur de chaque participant et associez-la au même salon.
-2. Sur Prime Video, clique sur **Ajouter au salon**, ou colle le lien de la fiche du film ou de l’épisode dans le salon. Si un autre titre est en cours, sélectionne l’entrée Prime Video dans la playlist.
-3. Chacun ouvre **Ouvrir sur Prime Video** et démarre le même titre depuis sa session Amazon. L’extension synchronise lecture, pause et position dès que le lecteur est prêt. Vous pouvez aussi utiliser les commandes du salon et y garder la discussion ouverte.
+1. Installez l’extension La commune **1.5.0** ou une version plus récente dans vos navigateurs et associez-la au même salon.
+2. Sur Prime Video ou Netflix, clique sur **Ajouter au salon**, ou colle le lien du titre dans le salon. Pour une série Netflix, lance l’épisode voulu et ajoute le lien de sa page de lecture. Si un autre titre est en cours, sélectionne le bon film ou épisode dans la playlist.
+3. Chacun ouvre le titre depuis le salon et lance la lecture sur Prime Video ou Netflix. L’extension synchronise lecture, pause et position dès que les lecteurs sont prêts. Vous pouvez aussi utiliser les commandes du salon et y garder la discussion ouverte.
 
-Chaque participant doit avoir accès au titre. Prime Video assure la diffusion et gère le son et les sous-titres de chacun.
+Chaque participant doit avoir accès au titre. Le service de streaming assure la diffusion et gère le son et les sous-titres de chacun.
 
 ## Dessiner dans le salon
 

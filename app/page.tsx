@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { clipSources, needsYoutubeTitle, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, videoLink,
+import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
@@ -58,7 +58,7 @@ async function request(code: string, input?: Record<string, unknown>, keepalive 
 }
 
 function Thumb({ clip, playable = false }: { clip: Clip; playable?: boolean }) {
-  const youtube = !clip.file && !clip.direct && !clip.prime;
+  const youtube = !clip.file && !clip.direct && !clipStream(clip);
   return <span className="thumb" aria-hidden="true">
     {!playable && (youtube ? <Play size={18}/> : <Film size={18}/>)}
     {youtube && <img alt="" src={`https://i.ytimg.com/vi/${clip.id}/mqdefault.jpg`} loading="lazy"
@@ -68,14 +68,15 @@ function Thumb({ clip, playable = false }: { clip: Clip; playable?: boolean }) {
 }
 
 function clipLabel(clip: Clip) {
-  return clip.title?.trim() || (clip.prime ? "Prime Video" : clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
+  return clip.title?.trim() || clipStream(clip)?.label || (clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
 }
 
 function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
   const title = clipLabel(clip);
-  const source = clip.source ?? (clip.file || clip.direct || clip.prime ? "salon" : undefined);
+  const stream = clipStream(clip);
+  const source = clip.source ?? (clip.file || clip.direct || stream ? "salon" : undefined);
   return <span className="clip-copy"><b title={title}>{title}</b><span className="clip-meta">
-    {clip.prime && <span className="clip-source" data-clip-source="prime-video">Prime Video</span>}
+    {stream && <span className="clip-source" data-clip-source={stream.provider}>{stream.label}</span>}
     {source && <span className="clip-source" data-clip-source={source}>{clipSources[source]}</span>}
     <small>{current ? "En cours de lecture" : clip.by}</small>
   </span></span>;
@@ -155,15 +156,16 @@ export default function Page() {
 
   const state = room?.state;
   const current = state?.current;
+  const stream = clipStream(current);
   const directHost = Boolean(current?.direct && vlcHostClip === current.key);
   const audioTracks = current?.direct?.audioTracks ?? [];
   const subtitleTracks = current?.direct?.subtitles ?? [];
   const audioTrack = directAudioChoice && directAudioChoice.clip === current?.key
     ? directAudioChoice.track : (audioTracks.find((track) => track.default) ?? audioTracks[0])?.id;
   const subtitleTrack = directSubtitleChoice && directSubtitleChoice.clip === current?.key ? directSubtitleChoice.track : undefined;
-  const embeddedControls = current && !current.file && !current.direct && !current.prime;
+  const embeddedControls = current && !current.file && !current.direct && !stream;
   const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
-  const duration = current?.prime ? current.prime.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
+  const duration = stream ? stream.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
   const upcoming = nextPlaylistClip(playlistEntries, current?.key);
@@ -397,7 +399,7 @@ export default function Page() {
       enter(result);
       entered = true;
       if (playlistLink(url) && joinNotice.current) openDialog("playlist");
-      else if ((videoLink(url) || primeVideoLink(url)) && joinNotice.current) {
+      else if ((videoLink(url) || primeVideoLink(url) || netflixLink(url)) && joinNotice.current) {
         const added = await request(result.snapshot.code, { action: "add", url });
         accept(added);
         setUrl("");
@@ -435,8 +437,8 @@ export default function Page() {
       } else openDialog("playlist");
       return;
     }
-    if (!videoLink(url) && !primeVideoLink(url)) {
-      setNotice("Colle un lien vers une vidéo YouTube ou une fiche Prime Video.");
+    if (!videoLink(url) && !primeVideoLink(url) && !netflixLink(url)) {
+      setNotice("Colle un lien vers un titre YouTube, Prime Video ou Netflix.");
       return;
     }
     if (!room) {
@@ -483,7 +485,8 @@ export default function Page() {
       setClock(seek.position);
     }
     player.current?.command({ position, playing });
-    const sent = sendPlayback({ action: clip.prime ? "prime-playback" : "playback", key: clip.key, position, playing }, currentRoom.code);
+    const provider = clipStream(clip)?.provider;
+    const sent = sendPlayback({ action: provider ? `${provider}-playback` : "playback", key: clip.key, position, playing }, currentRoom.code);
     if (seek) void sent.then(() => {
       if (pendingSeek.current === seek) pendingSeek.current = null;
     });
@@ -674,7 +677,7 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag">{current?.prime ? <><Film size={19}/> Prime Video</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
+            <span className="source-tag">{stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
               ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
@@ -698,14 +701,14 @@ export default function Page() {
             <section className="player-card" aria-label="Lecteur du salon">
               <div className="stage-slot" data-embedded-controls={embeddedControls || undefined}
                 data-bitmap-captions={bitmapCaptions || undefined}><div className="stage" data-signal-zone="stage">
-                {current?.prime ? <div className="empty-stage prime-stage">
+                {current && stream ? <div className="empty-stage streaming-stage">
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="stage-content">
                     <strong>{clipLabel(current)}</strong>
-                    <a className="button primary" href={current.prime.url} target="_blank" rel="noopener noreferrer">
-                      Ouvrir sur Prime Video <ExternalLink size={16}/>
+                    <a className="button primary" href={stream.url} target="_blank" rel="noopener noreferrer">
+                      Ouvrir sur {stream.label} <ExternalLink size={16}/>
                     </a>
-                    <span>Associez l’extension au salon et lancez le titre chacun sur Prime Video.</span>
+                    <span>Associez l’extension au salon et lancez le même titre sur {stream.label}.</span>
                   </div>
                 </div> : current ? <>
                   {current.file || current.direct
@@ -742,7 +745,7 @@ export default function Page() {
                   <div className="stage-content">
                     <div className="stage-icon" aria-hidden="true"><Play size={38} fill="currentColor"/></div>
                     <strong>{room ? "À toi de lancer la séance" : "Le même écran. Où que tu sois."}</strong>
-                    <span>{room ? "Ajoute un lien YouTube, Prime Video ou un fichier vidéo." : "Crée un salon et invite tes amis."}</span>
+                    <span>{room ? "Ajoute un lien YouTube, Prime Video ou Netflix, ou un fichier vidéo." : "Crée un salon et invite tes amis."}</span>
                   </div>
                 </div>}
                 {current && <RoomVideoEffectTarget/>}
@@ -759,7 +762,7 @@ export default function Page() {
                 <button className="icon-btn next-control" type="button" title={upcoming ? `Vidéo suivante · ${upcoming.title}` : "Vidéo suivante"} aria-label="Vidéo suivante" disabled={!upcoming || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
                 <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
                   disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>
-                {!current?.prime && <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
+                {!stream && <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
                   const active = live.current?.state.playback;
                   if (active) player.current?.command({ position: positionAt(active, Date.now() + offset.current), playing: active.playing, rate: active.rate });
                 }}><RotateCw size={17}/></button>}
@@ -769,7 +772,7 @@ export default function Page() {
                 {cinema.active && !cinemaControls && <button type="button" className="icon-btn" data-deposit-control
                   aria-label="Réafficher l’interface" title="Réafficher l’interface" onClick={() => setCinemaControls(true)}><Eye size={18}/></button>}
               </div>
-              {current && !current.prime && <div className="player-details" data-signal-zone="details">
+              {current && !stream && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
                   <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2}
                     onChange={(event) => changeRate(Number(event.target.value))}>
@@ -839,9 +842,9 @@ export default function Page() {
             </section>
 
             <form id="cinema-add" data-signal-zone="video" className="add-video" onSubmit={addVideo} data-cinema-add-open={cinemaAdd || undefined}>
-              <label className="sr-only" htmlFor="video-url">Lien YouTube ou Prime Video</label>
+              <label className="sr-only" htmlFor="video-url">Lien YouTube, Prime Video ou Netflix</label>
               <div className="add-row">
-                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube ou Prime Video" maxLength={1024} required/>
+                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Lien YouTube, Prime Video ou Netflix" maxLength={1024} required/>
                 <button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button>
                 {room && <button type="button" className="button secondary link-action"
                   title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
@@ -1005,9 +1008,9 @@ export default function Page() {
                   <div className="settings-icon">{room ? <LockKeyhole size={21}/> : <Headphones size={22}/>}</div>
                   <div>
                     <b>{room ? "Commandes du salon" : "Une séance à plusieurs"}</b>
-                    {(current?.file || current?.direct || current?.prime) && <p>Tous les participants pilotent cette lecture.</p>}
+                    {(current?.file || current?.direct || stream) && <p>Tous les participants pilotent cette lecture.</p>}
                     {room?.host ? <label className="setting-select"><span className="sr-only">Qui peut contrôler la lecture</span><select value={state?.control} onChange={(event) => void send({ action: "control", control: event.target.value })}><option value="all">Tout le monde peut piloter</option><option value="host">L’hôte pilote la lecture</option></select></label>
-                      : !current?.file && !current?.direct && !current?.prime && <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
+                      : !current?.file && !current?.direct && !stream && <p>{room ? (state?.control === "host" ? "L’hôte pilote la lecture." : "Tout le monde peut piloter.") : "Invite tes amis avec le lien du salon."}</p>}
                     {room?.host && <label className="listing-choice"><input type="checkbox" checked={room.listed}
                       onChange={(event) => void send({ action: "listing", listed: event.target.checked })}/> Visible dans la liste des salons</label>}
                   </div>
@@ -1025,7 +1028,7 @@ export default function Page() {
                   <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file"
                     disabled={Boolean(clip.file && clip.file.expiresAt <= Date.now())}
                     onClick={() => void send(clip.file || clip.direct ? { action: "replay-file", key: clip.key } :
-                      { action: "add", url: clip.prime?.url ?? `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
+                      { action: "add", url: clipStream(clip)?.url ?? `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><Clock3 size={25}/></div><b>La séance commence</b><p>Retrouve ici les vidéos déjà passées.</p></div>}
               </div>}
               {settingsSection === "reactions" && <div className="settings-section reaction-panel" data-signal-zone="reactions">

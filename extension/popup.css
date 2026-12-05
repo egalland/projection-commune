@@ -71,7 +71,8 @@ a { color: var(--accent); }
 .clip-source { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #35394e; color: #e2e4fa; }
 .clip-source[data-source="extension"] { background: #35432d; color: #e6ffc4; }
 .clip-source[data-source="youtube-playlist"] { background: #472d45; color: #ffd1ed; }
-.clip-source[data-source="prime-video"] { background: #152939; color: #9de0ff; }
+.clip-source[data-source="prime"] { background: #152939; color: #9de0ff; }
+.clip-source[data-source="netflix"] { background: #3a202a; color: #ffb9c3; }
 .row-actions { display: flex; gap: 3px; }
 .row-actions button { min-width: 29px; padding: 4px 5px; }
 #status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }

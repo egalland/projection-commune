@@ -12,6 +12,7 @@ const addCurrent = document.getElementById("add-current");
 const sourceLabels = new Map([
   ["extension", "Extension"], ["salon", "Ajout dans le salon"], ["youtube-playlist", "Playlist YouTube"],
 ]);
+const providerLabels = { prime: "Prime Video", netflix: "Netflix" };
 let connected = false;
 let displayed = "";
 let revision = 0;
@@ -74,11 +75,11 @@ function render(room, linked = false) {
       badge.textContent = source;
       title.append(document.createElement("br"), badge);
     }
-    if (clip.prime) {
+    if (clip.provider) {
       const badge = document.createElement("span");
       badge.className = "clip-source";
-      badge.dataset.source = "prime-video";
-      badge.textContent = "Prime Video";
+      badge.dataset.source = clip.provider;
+      badge.textContent = providerLabels[clip.provider];
       title.append(source ? " " : document.createElement("br"), badge);
     }
     if (clip.key === room.currentKey) {

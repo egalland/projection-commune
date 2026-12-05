@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "La commune",
-  "version": "1.4.0",
-  "description": "Ajoutez des vidéos à la playlist de La commune et synchronisez vos lectures Prime Video.",
+  "version": "1.5.0",
+  "description": "Ajoutez des vidéos à La commune et synchronisez vos lectures sur Prime Video et Netflix.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
@@ -20,7 +20,7 @@
       "run_at": "document_end"
     },
     {
-      "matches": ["https://*.primevideo.com/*"],
+      "matches": ["https://*.primevideo.com/*", "https://*.netflix.com/*"],
       "js": ["prime.js"],
       "css": ["prime.css"],
       "run_at": "document_idle"

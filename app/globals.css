@@ -783,9 +783,10 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   text-wrap: balance; text-shadow: 0 2px 14px #0e1028;
 }
 .room-view .stage-content > span { color: #e2e7fb; text-shadow: 0 2px 12px #0e1028; }
-.prime-stage .stage-content { gap: clamp(7px, 2cqh, 15px); padding: 8px; }
-.prime-stage .stage-content .button { display: inline-flex; align-items: center; gap: 8px; }
-.clip-source[data-clip-source="prime-video"] { color: #9de0ff; background: #152939; }
+.streaming-stage .stage-content { gap: clamp(7px, 2cqh, 15px); padding: 8px; }
+.streaming-stage .stage-content .button { display: inline-flex; align-items: center; gap: 8px; }
+.clip-source[data-clip-source="prime"] { color: #9de0ff; background: #152939; }
+.clip-source[data-clip-source="netflix"] { color: #ffb9c3; background: #3a202a; }
 .room-view .player-tools { padding-block: 6px; border-top: 1px solid #3b425d; }
 .room-view .play-control { background: #334436; color: var(--lime); }
 .room-view .play-control:hover:not(:disabled) { background: #455843; color: #f0ffce; }

@@ -4,15 +4,17 @@ const codePattern = /^[a-f0-9]{12}$/;
 const videoPattern = /^[A-Za-z0-9_-]{11}$/;
 const clipPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const youtubeOrigins = ["https://www.youtube.com", "https://m.youtube.com"];
-const primeActions = ["prime-status", "prime-add", "prime-control", "prime-info"];
-let primePresence = { code: "", at: 0 };
+const streamLabels = { prime: "Prime Video", netflix: "Netflix" };
+let streamPresence = { code: "", at: 0 };
 
-function isPrimePage(value) {
+function streamProvider(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && !url.port &&
-      (url.hostname === "primevideo.com" || url.hostname.endsWith(".primevideo.com"));
-  } catch { return false; }
+    if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+    if (url.hostname === "primevideo.com" || url.hostname === "www.primevideo.com") return "prime";
+    if (url.hostname === "netflix.com" || url.hostname === "www.netflix.com") return "netflix";
+  } catch { /* Unsupported URL. */ }
+  return null;
 }
 
 function roomCode(value) {
@@ -74,19 +76,21 @@ function playlistView(snapshot, connection) {
     code: snapshot.code, version: snapshot.version, title: snapshot.state.title, name: connection.name,
     url: `${site}/?salon=${snapshot.code}`,
     canEdit: snapshot.canControl, currentKey: current?.key,
-    entries: playlist.map(({ key, title, id, source, file, direct, prime }) => ({
-      key, title, id, youtube: !file && !direct && !prime, prime: prime?.url,
-      source: source ?? (file || direct || prime ? "salon" : undefined),
+    entries: playlist.map(({ key, title, id, source, file, direct, prime, netflix }) => ({
+      key, title, id, youtube: !file && !direct && !prime && !netflix,
+      provider: netflix ? "netflix" : prime ? "prime" : undefined,
+      source: source ?? (file || direct || prime || netflix ? "salon" : undefined),
     })),
   };
 }
 
-function primeView(snapshot) {
+function streamView(snapshot, provider) {
   const { current, playback, title, playlist } = snapshot.state;
+  const entry = (clip) => ({ key: clip.key, id: clip.id, title: clip.title, url: clip[provider].url });
   return {
     code: snapshot.code, title, version: snapshot.version, now: snapshot.now, playback,
-    current: current?.prime ? { key: current.key, id: current.id, url: current.prime.url } : null,
-    entries: playlist.filter((clip) => clip.prime).map(({ key, id, title, prime }) => ({ key, id, title, url: prime.url })),
+    current: current?.[provider] ? entry(current) : null,
+    entries: playlist.filter((clip) => clip[provider]).map(entry),
   };
 }
 
@@ -98,11 +102,12 @@ async function addToPlaylist(connection, id) {
 
 async function handleMessage(message, sender) {
   const action = message?.action;
+  const [, provider, streamAction] = typeof action === "string" ? /^(prime|netflix)-(status|add|control|info)$/.exec(action) ?? [] : [];
   const fromPopup = sender.url === chrome.runtime.getURL("popup.html");
   const fromYoutube = youtubeOrigins.includes(sender.origin) ||
     (typeof sender.url === "string" && youtubeOrigins.some((origin) => sender.url.startsWith(origin + "/")));
-  const fromPrime = isPrimePage(sender.url) && (sender.frameId === 0 || sender.frameId === undefined);
-  if (!fromPopup && !(fromYoutube && ["status", "set-video"].includes(action)) && !(fromPrime && primeActions.includes(action))) {
+  const fromStream = provider && streamProvider(sender.url) === provider && (sender.frameId === 0 || sender.frameId === undefined);
+  if (!fromPopup && !(fromYoutube && ["status", "set-video"].includes(action)) && !fromStream) {
     throw new Error("Commande de l’extension invalide.");
   }
   const { [storageKey]: stored } = await chrome.storage.local.get(storageKey);
@@ -121,30 +126,30 @@ async function handleMessage(message, sender) {
     return playlistView(room, next);
   }
   if (action === "status") return connection ? playlistView(await withRoom(connection), connection) : null;
-  if (action === "prime-status") {
+  if (streamAction === "status") {
     if (!connection) return null;
     let snapshot = await withRoom(connection);
-    if (message.active === true && snapshot.state.current?.prime && message.key === snapshot.state.current.key &&
-      (primePresence.code !== connection.code || Date.now() - primePresence.at >= 8000)) {
-      primePresence = { code: connection.code, at: Date.now() };
+    if (message.active === true && snapshot.state.current?.[provider] && message.key === snapshot.state.current.key &&
+      (streamPresence.code !== connection.code || Date.now() - streamPresence.at >= 8000)) {
+      streamPresence = { code: connection.code, at: Date.now() };
       snapshot = await withRoom(connection, { action: "presence" });
     }
-    return primeView(snapshot);
+    return streamView(snapshot, provider);
   }
   if (!connection) throw new Error("Ouvre l’extension et associe-la à un salon.");
-  if (primeActions.includes(action)) {
+  if (provider) {
     if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
-    if (action === "prime-add") {
-      if (!isPrimePage(message.url)) throw new Error("Ouvre la fiche Prime Video du titre pour l’ajouter.");
-      return primeView(await withRoom(connection, { action, url: message.url, title: message.title }));
+    if (streamAction === "add") {
+      if (streamProvider(message.url) !== provider) throw new Error(`Ouvre le titre sur ${streamLabels[provider]} pour l’ajouter.`);
+      return streamView(await withRoom(connection, { action, url: message.url, title: message.title }), provider);
     }
-    if (!clipPattern.test(message.key ?? "")) throw new Error("Sélectionne le titre Prime Video dans le salon.");
-    if (action === "prime-control") {
-      return primeView(await withRoom(connection, { action: "prime-playback", key: message.key,
-        base: message.base, position: message.position, playing: message.playing }));
+    if (!clipPattern.test(message.key ?? "")) throw new Error(`Sélectionne le titre ${streamLabels[provider]} dans le salon.`);
+    if (streamAction === "control") {
+      return streamView(await withRoom(connection, { action: `${provider}-playback`, key: message.key,
+        base: message.base, position: message.position, playing: message.playing }), provider);
     }
-    if (action === "prime-info") {
-      return primeView(await withRoom(connection, { action, key: message.key, duration: message.duration, title: message.title }));
+    if (streamAction === "info") {
+      return streamView(await withRoom(connection, { action, key: message.key, duration: message.duration, title: message.title }), provider);
     }
   }
   if (action === "set-video" && videoPattern.test(message.video ?? "") && typeof message.present === "boolean") {
@@ -156,9 +161,10 @@ async function handleMessage(message, sender) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const youtube = videoFromUrl(tab?.url);
     if (youtube) return addToPlaylist(connection, youtube);
-    if (!isPrimePage(tab?.url)) throw new Error("Ouvre une vidéo YouTube ou une fiche Prime Video.");
-    const page = await chrome.tabs.sendMessage(tab.id, { action: "prime-page" }).catch(() => null);
-    const room = await withRoom(connection, { action: "prime-add", url: page?.url || tab.url, title: page?.title || tab.title });
+    const activeProvider = streamProvider(tab?.url);
+    if (!activeProvider) throw new Error("Ouvre une vidéo YouTube, Prime Video ou Netflix.");
+    const page = await chrome.tabs.sendMessage(tab.id, { action: `${activeProvider}-page` }).catch(() => null);
+    const room = await withRoom(connection, { action: `${activeProvider}-add`, url: page?.url || tab.url, title: page?.title || tab.title });
     return playlistView(room, connection);
   }
   if ((action === "remove" || action === "reorder") && clipPattern.test(message.key ?? "")) {

@@ -1,12 +1,19 @@
 (() => {
-  const playerSelector = "#dv-web-player, #dv-web-player-container, .atvwebplayersdk-player-container, [data-testid='video-player']";
-  const adSelector = ".atvwebplayersdk-ad-timer, .atvwebplayersdk-ad-indicator, [data-testid*='ad-countdown'], [data-testid*='ad-timer'], [data-testid*='ad-badge']";
+  const netflix = location.hostname === "netflix.com" || location.hostname === "www.netflix.com";
+  const provider = netflix ? "netflix" : "prime";
+  const service = netflix ? "Netflix" : "Prime Video";
+  const playerSelector = netflix
+    ? ".watch-video, [data-uia='video-canvas'], [data-uia='player']"
+    : "#dv-web-player, #dv-web-player-container, .atvwebplayersdk-player-container, [data-testid='video-player']";
+  const adSelector = netflix
+    ? ".watch-video--ad, [data-uia='ads-player'], [data-uia*='ad-countdown'], [data-uia*='ad-timer'], [data-uia*='ad-badge'], [data-uia*='ad-break']"
+    : ".atvwebplayersdk-ad-timer, .atvwebplayersdk-ad-indicator, [data-testid*='ad-countdown'], [data-testid*='ad-timer'], [data-testid*='ad-badge']";
   const previewSelector = "[data-testid*='trailer'], [data-testid*='preview'], [class*='trailer-player'], [class*='preview-player']";
   const titleStorage = "projection-prime-last-title";
   const tokenPattern = /^(?:[A-Z0-9]{10}|[A-Z0-9]{20,40})$/i;
   const panel = document.createElement("aside");
   panel.className = "projection-prime";
-  panel.setAttribute("aria-label", "La commune sur Prime Video");
+  panel.setAttribute("aria-label", `La commune sur ${service}`);
   const add = document.createElement("button");
   add.type = "button";
   add.textContent = "Ajouter au salon";
@@ -57,6 +64,21 @@
     } catch { return null; }
   }
 
+  function netflixTitle(value) {
+    try {
+      const url = new URL(value, location.origin);
+      if (url.protocol !== "https:" || url.port || url.username || url.password
+        || !["netflix.com", "www.netflix.com"].includes(url.hostname)) return null;
+      const match = /^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/)?(watch|title)\/([0-9]{6,12})\/?$/i.exec(url.pathname);
+      if (!match) return null;
+      const route = match[1].toLowerCase();
+      const id = match[2];
+      return { id, url: `https://www.netflix.com/${route}/${id}`, watch: route === "watch" };
+    } catch { return null; }
+  }
+
+  const parseTitle = netflix ? netflixTitle : primeTitle;
+
   function rememberTitle(title) {
     try { sessionStorage.setItem(titleStorage, title.url); } catch { /* Storage is optional. */ }
     return title;
@@ -75,6 +97,7 @@
   }
 
   function currentTitle() {
+    if (netflix) return netflixTitle(location.href);
     const direct = primeTitle(location.href);
     const playbackRoute = /\/(?:watch|player)(?:\/|$)/i.test(location.pathname);
     if (!direct && !playbackRoute) {
@@ -107,6 +130,11 @@
   }
 
   function displayTitle() {
+    if (netflix) {
+      const value = document.querySelector("[data-uia='video-title']")?.textContent ||
+        document.querySelector("meta[property='og:title']")?.content || document.title;
+      return value.replace(/^Netflix\s*[:|–-]\s*|\s*[:|–-]\s*Netflix\s*$/gi, "").replace(/^Netflix$/i, "").trim().slice(0, 160);
+    }
     const value = document.querySelector("meta[property='og:title']")?.content || document.querySelector("h1")?.textContent || document.title;
     return value.replace(/^Prime Video\s*[:–-]\s*/i, "").trim().slice(0, 160);
   }
@@ -136,12 +164,16 @@
   function inAdvertisement(media = video) {
     if (!media) return false;
     const container = media.closest(playerSelector) || document;
-    return Array.from(container.querySelectorAll(adSelector)).some(visible);
+    return Boolean(media.closest(adSelector)) || Array.from(container.querySelectorAll(adSelector)).some(visible);
   }
 
   function matches(title) {
     if (!title || !room?.current) return false;
-    return title.id === (primeTitle(room.current.url)?.id ?? room.current.id?.toUpperCase());
+    return title.id === (parseTitle(room.current.url)?.id ?? room.current.id?.toUpperCase());
+  }
+
+  function matchesPlayer(title) {
+    return matches(title) && (!netflix || title.watch);
   }
 
   function render(title = currentTitle()) {
@@ -151,20 +183,25 @@
     }
     if (!panel.isConnected) document.body?.append(panel);
     const linked = matches(title);
-    const alreadyAdded = linked || room?.entries?.some((entry) => primeTitle(entry.url ?? entry.prime?.url ?? "")?.id === title.id);
-    const addLabel = adding ? "Ajout…" : alreadyAdded ? "Ajouté au salon" : "Ajouter au salon";
+    const savedClip = linked ? room.current : room?.entries?.find((entry) => entry.id === title.id);
+    const canUseWatchLink = netflix && title.watch && savedClip && netflixTitle(savedClip.url)?.watch === false;
+    const alreadyAdded = Boolean(savedClip);
+    const addLabel = adding ? "Ajout…" : canUseWatchLink ? "Utiliser le lien de lecture" : alreadyAdded ? "Ajouté au salon" : "Ajouter au salon";
     if (add.textContent !== addLabel) add.textContent = addLabel;
-    add.disabled = adding || Boolean(alreadyAdded);
+    add.disabled = adding || (alreadyAdded && !canUseWatchLink);
     const canStart = Boolean(video && linked && session?.applied !== undefined && video.paused
       && !room.playback.playing && !inAdvertisement());
     const resumeLabel = session?.blocked ? "Lancer la lecture synchronisée" : "Démarrer ensemble";
     if (resume.textContent !== resumeLabel) resume.textContent = resumeLabel;
     resume.hidden = !linked || (!session?.blocked && !canStart);
+    const otherTitle = netflix && title.watch
+      ? alreadyAdded ? "Sélectionne cet épisode dans la playlist du salon." : "Ajoute ce film ou cet épisode pour le sélectionner dans le salon."
+      : observedPlayer && room?.current ? "Ouvre le film ou l’épisode sélectionné dans le salon." : "";
     const label = notice || (!room ? "Associe l’extension à un salon."
-      : !linked ? (observedPlayer && room.current ? "Ouvre le film ou l’épisode sélectionné dans le salon." : "")
+      : !linked ? otherTitle
       : inAdvertisement() ? "Synchronisation après la publicité"
       : session?.blocked ? "La lecture attend ton clic."
-      : video?.readyState >= 1 ? "Lecture synchronisée" : "Ouvre le lecteur Prime Video.");
+      : video?.readyState >= 1 ? "Lecture synchronisée" : `Ouvre le lecteur ${service}.`);
     if (status.textContent !== label) status.textContent = label;
     status.hidden = !label;
     panel.toggleAttribute("data-sync", Boolean(linked && video && !session?.blocked));
@@ -179,7 +216,7 @@
 
   async function message(action, data = {}) {
     const sentAt = performance.now();
-    const answer = await chrome.runtime.sendMessage({ action, ...data });
+    const answer = await chrome.runtime.sendMessage({ action: `${provider}-${action}`, ...data });
     if (!answer?.ok) throw new Error(answer?.error || "Impossible de joindre La commune.");
     return { result: answer.room ?? null, observedAt: (sentAt + performance.now()) / 2 };
   }
@@ -225,7 +262,7 @@
   }
 
   function synchronize() {
-    if (!video || video.readyState < 1 || !matches(currentTitle()) || !room?.playback || trailer) return;
+    if (!video || video.readyState < 1 || !matchesPlayer(currentTitle()) || !room?.playback || trailer) return;
     const { code, current, playback } = room;
     if (!session) session = { ad: false, lastAlign: 0 };
     const active = session;
@@ -241,7 +278,7 @@
     const duration = video.duration;
     if (Number.isFinite(duration) && duration > 0 && active.duration !== duration) {
       active.duration = duration;
-      void message("prime-info", { key: current.key, code, duration, title: displayTitle() }).catch(() => {
+      void message("info", { key: current.key, code, duration, title: displayTitle() }).catch(() => {
         if (session === active) active.duration = undefined;
       });
     }
@@ -256,7 +293,7 @@
     }
     active.applied = playback.changed;
     if (Number.isFinite(playback.rate) && playback.rate > 0 && Math.abs(video.playbackRate - playback.rate) > .005) {
-      try { video.playbackRate = playback.rate; } catch { /* Prime may limit available speeds. */ }
+      try { video.playbackRate = playback.rate; } catch { /* The player may limit available speeds. */ }
     }
     const shouldPlay = playback.playing && (!Number.isFinite(duration) || target < duration - .04);
     if (shouldPlay && video.paused && !active.blocked && !(active.playing?.value === true && active.playing.until > now)) {
@@ -279,11 +316,11 @@
     if (writing || !queued) return;
     const change = queued;
     queued = null;
-    if (room?.code !== change.code || room.current?.key !== change.key || !matches(currentTitle()) || trailer || inAdvertisement()) return;
+    if (room?.code !== change.code || room.current?.key !== change.key || !matchesPlayer(currentTitle()) || trailer || inAdvertisement()) return;
     writing = true;
     const epoch = association;
     try {
-      const result = await message("prime-control", { ...change, base: room.playback.changed });
+      const result = await message("control", { ...change, base: room.playback.changed });
       if (epoch === association) accept(result);
     } catch (error) {
       if (epoch === association) notify(error.message);
@@ -296,7 +333,7 @@
 
   function handleMedia(event) {
     const active = session;
-    if (!active || active.applied === undefined || !matches(currentTitle()) || trailer || inAdvertisement() || active.ad) return;
+    if (!active || active.applied === undefined || !matchesPlayer(currentTitle()) || trailer || inAdvertisement() || active.ad) return;
     const now = performance.now();
     if (event.type === "seeking" || event.type === "seeked") {
       const expected = active.seek && active.seek.until > now && Math.abs(video.currentTime - active.seek.target) < .75;
@@ -329,9 +366,11 @@
       routePath = location.pathname;
       attach(null);
     }
-    observedPlayer = primeTitle(location.href) || /\/(?:watch|player)(?:\/|$)/i.test(location.pathname) ? findVideo() : null;
+    const onPlayerPage = netflix ? netflixTitle(location.href)?.watch
+      : primeTitle(location.href) || /\/(?:watch|player)(?:\/|$)/i.test(location.pathname);
+    observedPlayer = onPlayerPage ? findVideo() : null;
     const title = currentTitle();
-    attach(matches(title) ? observedPlayer : null);
+    attach(matchesPlayer(title) ? observedPlayer : null);
     synchronize();
     render(title);
     return title;
@@ -344,7 +383,7 @@
     try {
       const title = reviewPlayer();
       if (title) {
-        const reply = await message("prime-status", { active: Boolean(video && matches(title)), key: room?.current?.key });
+        const reply = await message("status", { active: Boolean(video && matchesPlayer(title)), key: room?.current?.key });
         if (epoch === association) {
           accept(reply);
           reviewPlayer();
@@ -371,21 +410,25 @@
     render(title);
     const epoch = association;
     try {
-      const result = await message("prime-add", { url: title.url, title: displayTitle(), code: room?.code });
+      const result = await message("add", { url: title.url, title: displayTitle(), code: room?.code });
       if (epoch === association) { accept(result); notify("Lien ajouté au salon."); }
     } catch (error) {
       if (epoch === association) notify(error.message);
     } finally { adding = false; refresh(); }
   });
   resume.addEventListener("click", () => {
-    if (!video || !session || !matches(currentTitle()) || trailer || inAdvertisement()) return;
+    if (!video || !session || !matchesPlayer(currentTitle()) || trailer || inAdvertisement()) return;
     if (session.blocked) playRemote(session);
-    else void video.play().catch(() => notify("Utilise le bouton Lecture de Prime Video."));
+    else void video.play().catch(() => notify(`Utilise le bouton Lecture de ${service}.`));
   });
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || panel.contains(event.target)) return;
     const action = event.target.closest("button, a, [role='button']");
     if (!action) return;
+    if (netflix) {
+      if (action.closest("a[href]")) refresh();
+      return;
+    }
     const label = action.getAttribute("aria-label") || action.getAttribute("title") || action.textContent || "";
     if (/\btrailer\b|bande[- ]annonce/i.test(label)) {
       trailer = true;
@@ -414,7 +457,7 @@
     refresh();
   });
   chrome.runtime.onMessage.addListener((request, sender, respond) => {
-    if (request?.action !== "prime-page" || sender.id !== chrome.runtime.id) return;
+    if (request?.action !== `${provider}-page` || sender.id !== chrome.runtime.id) return;
     const title = currentTitle();
     respond(title ? { url: title.url, title: displayTitle() } : null);
   });
