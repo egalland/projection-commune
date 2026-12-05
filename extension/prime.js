@@ -24,7 +24,8 @@
   const status = document.createElement("span");
   status.className = "projection-prime-status";
   status.setAttribute("role", "status");
-  panel.append(status, add, resume);
+  const drawer = netflix ? null : createPrimeDrawer();
+  if (!drawer) panel.append(status, add, resume);
 
   let room;
   let timeSample = 0;
@@ -44,6 +45,58 @@
   let noticeTimer;
   let trailer = false;
   let routePath = location.pathname;
+  let drawerPlayerEvents;
+  let drawerTitleId;
+
+  function createPrimeDrawer() {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "projection-prime-toggle";
+    toggle.textContent = "LC";
+    toggle.setAttribute("aria-label", "Ouvrir le volet La commune");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-controls", "projection-prime-actions");
+
+    const body = document.createElement("div");
+    body.className = "projection-prime-drawer";
+    body.id = "projection-prime-actions";
+    body.hidden = true;
+
+    const roomTitle = document.createElement("a");
+    roomTitle.textContent = "Ouvrir le titre du salon";
+    roomTitle.hidden = true;
+    body.append(status, add, roomTitle, resume);
+    panel.dataset.compact = "";
+    panel.append(toggle, body);
+    return { toggle, body, roomTitle };
+  }
+
+  function setDrawerOpen(open, restoreFocus = false) {
+    if (!drawer || drawer.body.hidden === !open) return;
+    const focusWasInside = drawer.body.contains(document.activeElement);
+    drawer.body.hidden = !open;
+    drawer.toggle.setAttribute("aria-expanded", String(open));
+    drawer.toggle.setAttribute("aria-label", open ? "Fermer le volet La commune" : "Ouvrir le volet La commune");
+    if (!open && restoreFocus && focusWasInside) drawer.toggle.focus({ preventScroll: true });
+  }
+
+  function primeCatalogue() {
+    if (netflix) return false;
+    let path = location.pathname.split("/").filter(Boolean);
+    if (path[0] === "-" && /^[a-z]{2}(?:[-_][a-z]{2})?$/i.test(path[1] ?? "")) path = path.slice(2);
+    if (path[0] === "region" && /^(?:na|eu|fe)$/.test(path[1] ?? "")) path = path.slice(2);
+    return !path.length || ["storefront", "home"].includes(path[0]) || path.slice(0, 3).join("/") === "gp/video/storefront";
+  }
+
+  function watchDrawerPlayer(player) {
+    if (!drawer || player === observedPlayer) return;
+    drawerPlayerEvents?.abort();
+    if (!player) return;
+    setDrawerOpen(false, true);
+    drawerPlayerEvents = new AbortController();
+    const options = { signal: drawerPlayerEvents.signal };
+    for (const event of ["play", "loadstart"]) player.addEventListener(event, () => setDrawerOpen(false, true), options);
+  }
 
   function primeTitle(value) {
     try {
@@ -177,14 +230,32 @@
   }
 
   function render(title = currentTitle()) {
-    if (!title) {
+    const selected = drawer && primeTitle(room?.current?.url ?? "");
+    const roomTitle = selected && selected.id !== title?.id ? selected : null;
+    if (drawer && title?.id !== drawerTitleId) {
+      drawerTitleId = title?.id;
+      setDrawerOpen(false, true);
+    }
+    if (!title && !(roomTitle && primeCatalogue())) {
       panel.remove();
+      setDrawerOpen(false);
       return;
     }
-    if (!panel.isConnected) document.body?.append(panel);
+    const fullscreen = drawer && document.fullscreenElement;
+    const mount = fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLMediaElement)
+      && observedPlayer && fullscreen.contains(observedPlayer) ? fullscreen : document.body;
+    if (mount && panel.parentElement !== mount) mount.append(panel);
+    if (drawer) {
+      panel.toggleAttribute("data-player", Boolean(observedPlayer));
+      drawer.roomTitle.hidden = !roomTitle;
+      if (roomTitle) {
+        if (drawer.roomTitle.href !== roomTitle.url) drawer.roomTitle.href = roomTitle.url;
+      } else drawer.roomTitle.removeAttribute("href");
+      add.hidden = !title;
+    }
     const linked = matches(title);
-    const savedClip = linked ? room.current : room?.entries?.find((entry) => entry.id === title.id);
-    const canUseWatchLink = netflix && title.watch && savedClip && netflixTitle(savedClip.url)?.watch === false;
+    const savedClip = linked ? room.current : title && room?.entries?.find((entry) => entry.id === title.id);
+    const canUseWatchLink = netflix && title?.watch && savedClip && netflixTitle(savedClip.url)?.watch === false;
     const alreadyAdded = Boolean(savedClip);
     const addLabel = adding ? "Ajout…" : canUseWatchLink ? "Utiliser le lien de lecture" : alreadyAdded ? "Ajouté au salon" : "Ajouter au salon";
     if (add.textContent !== addLabel) add.textContent = addLabel;
@@ -194,9 +265,9 @@
     const resumeLabel = session?.blocked ? "Lancer la lecture synchronisée" : "Démarrer ensemble";
     if (resume.textContent !== resumeLabel) resume.textContent = resumeLabel;
     resume.hidden = !linked || (!session?.blocked && !canStart);
-    const otherTitle = netflix && title.watch
+    const otherTitle = netflix && title?.watch
       ? alreadyAdded ? "Sélectionne cet épisode dans la playlist du salon." : "Ajoute ce film ou cet épisode pour le sélectionner dans le salon."
-      : observedPlayer && room?.current ? "Ouvre le film ou l’épisode sélectionné dans le salon." : "";
+      : !roomTitle && observedPlayer && room?.current ? "Ouvre le film ou l’épisode sélectionné dans le salon." : "";
     const label = notice || (!room ? "Associe l’extension à un salon."
       : !linked ? otherTitle
       : inAdvertisement() ? "Synchronisation après la publicité"
@@ -365,10 +436,13 @@
       trailer = false;
       routePath = location.pathname;
       attach(null);
+      setDrawerOpen(false, true);
     }
     const onPlayerPage = netflix ? netflixTitle(location.href)?.watch
       : primeTitle(location.href) || /\/(?:watch|player)(?:\/|$)/i.test(location.pathname);
-    observedPlayer = onPlayerPage ? findVideo() : null;
+    const nextPlayer = onPlayerPage ? findVideo() : null;
+    watchDrawerPlayer(nextPlayer);
+    observedPlayer = nextPlayer;
     const title = currentTitle();
     attach(matchesPlayer(title) ? observedPlayer : null);
     synchronize();
@@ -382,7 +456,7 @@
     const epoch = association;
     try {
       const title = reviewPlayer();
-      if (title) {
+      if (title || primeCatalogue()) {
         const reply = await message("status", { active: Boolean(video && matchesPlayer(title)), key: room?.current?.key });
         if (epoch === association) {
           accept(reply);
@@ -421,8 +495,25 @@
     if (session.blocked) playRemote(session);
     else void video.play().catch(() => notify(`Utilise le bouton Lecture de ${service}.`));
   });
+  if (drawer) {
+    drawer.toggle.addEventListener("click", () => setDrawerOpen(drawer.body.hidden));
+    document.addEventListener("fullscreenchange", () => {
+      setDrawerOpen(false, true);
+      reviewPlayer();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || drawer.body.hidden) return;
+      const focused = panel.contains(document.activeElement);
+      setDrawerOpen(false, true);
+      if (focused) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+  }
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || panel.contains(event.target)) return;
+    setDrawerOpen(false);
     const action = event.target.closest("button, a, [role='button']");
     if (!action) return;
     if (netflix) {

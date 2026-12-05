@@ -24,3 +24,60 @@
 .projection-prime button:disabled { background: #233318; color: #dafa86; cursor: default; }
 .projection-prime button:focus-visible { outline: 2px solid #dafa86; outline-offset: 3px; }
 .projection-prime-status { background: #172118ee; }
+.projection-prime[data-compact] {
+  display: block;
+  inset: auto max(12px, env(safe-area-inset-right)) max(76px, env(safe-area-inset-bottom)) auto;
+  color: #e8f4dc;
+  font-size: 12px;
+}
+.projection-prime[data-compact][data-player] {
+  inset: max(72px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+}
+.projection-prime[data-compact] .projection-prime-toggle {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  min-width: 0;
+  min-height: 0;
+  max-width: 34px;
+  max-height: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: #172118ee;
+  color: #dafa86;
+}
+.projection-prime[data-compact] .projection-prime-toggle:hover,
+.projection-prime[data-compact] .projection-prime-toggle[aria-expanded="true"] { background: #dafa86; color: #17200d; }
+.projection-prime[data-compact][data-sync] .projection-prime-toggle { border-color: #9ab65e; }
+.projection-prime-drawer {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  display: grid;
+  gap: 4px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(212px, calc(100vw - 24px));
+  padding: 5px;
+  border: 1px solid #536449;
+  border-radius: 10px;
+  background: #172118f5;
+  box-shadow: 0 4px 14px #0007;
+}
+.projection-prime[data-player] .projection-prime-drawer { top: calc(100% + 6px); bottom: auto; }
+.projection-prime-drawer button, .projection-prime-drawer a, .projection-prime-drawer .projection-prime-status {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  text-align: left;
+  white-space: normal;
+}
+.projection-prime-drawer a { background: #233318; color: #dafa86; text-decoration: none; }
+.projection-prime-drawer a:hover { background: #dafa86; color: #17200d; }
+.projection-prime-drawer a:focus-visible { outline: 2px solid #dafa86; outline-offset: 1px; }

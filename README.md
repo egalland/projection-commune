@@ -30,6 +30,8 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 Chaque participant doit avoir accès au titre. Le service de streaming assure la diffusion et gère le son et les sous-titres de chacun.
 
+Sur Prime Video, ouvre le petit volet **La commune** pour ajouter le titre affiché ou ouvrir celui sélectionné dans le salon. Pendant la lecture, les actions se replient dans le volet.
+
 ## Regarder un live ou une rediffusion Twitch
 
 Colle le lien d’une chaîne Twitch pour suivre son direct, ou un lien `twitch.tv/videos/…` pour une rediffusion. Le lecteur Twitch s’affiche dans le salon. Vous pouvez tous les deux mettre en pause et reprendre. Les rediffusions synchronisent aussi la position. Pour un direct, chaque lecteur suit le flux Twitch avec le délai de sa connexion.
