@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { timecode } from "@/lib/projection";
+import type { YoutubeChapter } from "@/lib/youtube-chapters";
 
 const holdDelay = 300;
 const thumbRadius = 7;
@@ -66,10 +67,11 @@ function SeekRuler({ position, duration, span }: { position: number; duration: n
   );
 }
 
-export function PlaybackTimeline({ clock, duration, disabled, onSeek }: {
+export function PlaybackTimeline({ clock, duration, disabled, chapters, onSeek }: {
   clock: number;
   duration: number;
   disabled: boolean;
+  chapters?: readonly YoutubeChapter[];
   onSeek: (position: number) => void;
 }) {
   const [preview, setPreview] = useState<number | null>(null);
@@ -79,6 +81,8 @@ export function PlaybackTimeline({ clock, duration, disabled, onSeek }: {
   const holdTimer = useRef(0);
   const keyboardTimer = useRef(0);
   const shown = clampPosition(preview ?? clock, duration);
+  const visibleChapters = chapters?.filter((chapter) => chapter.start < duration);
+  const activeChapter = visibleChapters?.findLast((chapter) => chapter.start <= shown);
 
   function cancel() {
     window.clearTimeout(holdTimer.current);
@@ -139,7 +143,7 @@ export function PlaybackTimeline({ clock, duration, disabled, onSeek }: {
   }
 
   return (
-    <div className="timeline" data-fine={fineSpan !== null || undefined}
+    <div className="timeline" data-fine={fineSpan !== null || undefined} data-chapters={Boolean(activeChapter) || undefined}
       style={{ "--progress": `${duration ? shown / duration * 100 : 0}%` } as CSSProperties}>
       <span>{timecode(shown)}</span>
       <div className="timeline-track">
@@ -165,6 +169,22 @@ export function PlaybackTimeline({ clock, duration, disabled, onSeek }: {
             keyboardTimer.current = window.setTimeout(() => commit(value), 180);
           }}
           onBlur={() => { if (inputPreview.current !== null) commit(inputPreview.current); }}/>
+        {activeChapter && <div className="timeline-chapters" data-deposit-control>
+          <div className="chapter-rail" role="group" aria-label="Chapitres YouTube" style={{ insetInline: thumbRadius }}>
+            {visibleChapters?.map((chapter) => {
+              const label = `Aller au chapitre ${chapter.title} (${timecode(chapter.start)})`;
+              return <button key={chapter.start} className="chapter-mark" type="button" aria-label={label} title={label}
+                aria-current={chapter === activeChapter ? "true" : undefined} disabled={disabled}
+                style={{ left: `${chapter.start / duration * 100}%` }} onClick={() => commit(chapter.start)}/>;
+            })}
+          </div>
+          <select className="chapter-select" aria-label={`Chapitres YouTube : ${activeChapter.title}`} title={activeChapter.title}
+            value={activeChapter.start} disabled={disabled} onChange={(event) => commit(Number(event.target.value))}>
+            {visibleChapters?.map((chapter) => <option key={chapter.start} value={chapter.start}>
+              {timecode(chapter.start)} · {chapter.title}
+            </option>)}
+          </select>
+        </div>}
       </div>
       <span>{timecode(duration)}</span>
     </div>

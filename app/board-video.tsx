@@ -1,9 +1,29 @@
 "use client";
 
+import { Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mediaRequest } from "./file-upload";
 
 type VideoStatus = "loading" | "playing" | "blocked" | "finished" | { error: string };
+type VideoAudio = { level: number; muted: boolean };
+
+const boardVideoAudioKey = "projection-board-video-audio";
+const defaultAudio: VideoAudio = { level: 100, muted: false };
+let lastAudio = defaultAudio;
+
+function readAudio(): VideoAudio {
+  if (typeof window === "undefined") return defaultAudio;
+  try {
+    const stored = window.sessionStorage.getItem(boardVideoAudioKey);
+    if (stored) {
+      const { level, muted } = JSON.parse(stored) as VideoAudio;
+      if (Number.isInteger(level) && level > 0 && level <= 100 && typeof muted === "boolean") return { level, muted };
+    }
+  } catch {
+    // Keep audio controls usable when session storage is disabled.
+  }
+  return lastAudio;
+}
 
 export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
   endpoint: string;
@@ -12,14 +32,18 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
   onAspect?(aspect: number): void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const playAttempt = useRef(0);
+  const playAttempt = useRef<symbol | null>(null);
   const finished = useRef(false);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState<VideoStatus>("loading");
+  const [audio, setAudio] = useState(readAudio);
+  const audioRef = useRef(audio);
 
   const play = useCallback(async (video: HTMLVideoElement) => {
-    const attempt = ++playAttempt.current;
-    video.muted = false;
+    const attempt = Symbol();
+    playAttempt.current = attempt;
+    video.muted = audioRef.current.muted;
+    video.volume = audioRef.current.level / 100;
     try {
       await video.play();
       if (attempt === playAttempt.current && !finished.current) setStatus("playing");
@@ -54,12 +78,28 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
     void openVideo();
     return () => {
       controller.abort();
-      playAttempt.current++;
+      playAttempt.current = null;
       video.pause();
       video.removeAttribute("src");
       video.load();
     };
   }, [endpoint, getToken, play, retry]);
+
+  function changeAudio(next: VideoAudio) {
+    audioRef.current = next;
+    setAudio(next);
+    lastAudio = next;
+    try {
+      window.sessionStorage.setItem(boardVideoAudioKey, JSON.stringify(next));
+    } catch {
+      // The next clip can still use the in-memory preference.
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = next.muted;
+    video.volume = next.level / 100;
+    if (status === "blocked") void play(video);
+  }
 
   function finish() {
     if (finished.current) return;
@@ -70,6 +110,8 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
   }
 
   if (status === "finished") return null;
+  const volume = audio.muted ? 0 : audio.level;
+  const audioButtonLabel = audio.muted ? "Rétablir le son de la vidéo" : "Couper le son de la vidéo";
   return <div className="room-board-video-player">
     <video ref={videoRef} className="room-board-video" playsInline preload="auto" aria-label="Vidéo temporaire du calque"
       onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
@@ -77,19 +119,31 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
       }}
       onEnded={finish} onError={(event) => {
         if (!event.currentTarget.hasAttribute("src") || finished.current) return;
-        playAttempt.current++;
+        playAttempt.current = null;
         setStatus({ error: "Impossible de lire la vidéo." });
       }}/>
     {status !== "playing" && <div className="room-board-video-status" data-deposit-control>
       {status === "loading" && <span role="status">Chargement de la vidéo…</span>}
       {status === "blocked" && <button type="button" onClick={() => {
         if (videoRef.current) void play(videoRef.current);
-      }}>Lire avec le son</button>}
+      }}>{audio.muted ? "Lancer sans son" : "Lire avec le son"}</button>}
       {typeof status === "object" && <>
         <span role="alert">{status.error}</span>
         <button type="button" onClick={() => { setStatus("loading"); setRetry((count) => count + 1); }}>Réessayer</button>
       </>}
       <button type="button" onClick={finish}>Fermer la vidéo</button>
     </div>}
+    <div className="room-board-video-audio" role="group" aria-label="Son de la vidéo du calque" data-deposit-control
+      onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+      <button type="button" aria-label={audioButtonLabel} title={audioButtonLabel}
+        onClick={() => changeAudio({ ...audio, muted: !audio.muted })}>
+        {audio.muted ? <VolumeX size={15} aria-hidden="true"/> : <Volume2 size={15} aria-hidden="true"/>}
+      </button>
+      <input type="range" min="0" max="100" step="1" value={volume} aria-label="Volume de la vidéo" aria-valuetext={`${volume} %`}
+        onChange={(event) => {
+          const level = Number(event.currentTarget.value);
+          changeAudio(level ? { level, muted: false } : { ...audio, muted: true });
+        }}/>
+    </div>
   </div>;
 }

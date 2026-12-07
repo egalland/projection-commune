@@ -20,6 +20,7 @@ import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarge
 import { RoomBoard } from "./room-board";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
+import type { YoutubeChapter } from "@/lib/youtube-chapters";
 
 const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
@@ -135,6 +136,7 @@ export default function Page() {
   const [blocked, setBlocked] = useState(false);
   const [playerError, setPlayerError] = useState("");
   const [youtubeRetry, setYoutubeRetry] = useState(0);
+  const [chapterMetadata, setChapterMetadata] = useState<{ id: string; chapters: YoutubeChapter[] } | null>(null);
   const titleLookup = useRef({ code: "", attempts: new Map<string, number>(), inFlight: false });
   const [reading, setReading] = useState<PlayerReading | null>(null);
   const [clock, setClock] = useState(0);
@@ -173,6 +175,8 @@ export default function Page() {
     ? directAudioChoice.track : (audioTracks.find((track) => track.default) ?? audioTracks[0])?.id;
   const subtitleTrack = directSubtitleChoice && directSubtitleChoice.clip === current?.key ? directSubtitleChoice.track : undefined;
   const embeddedControls = current && !current.file && !current.direct && !stream && !twitch;
+  const youtubeId = embeddedControls ? current.id : undefined;
+  const chapters = chapterMetadata?.id === youtubeId ? chapterMetadata?.chapters : undefined;
   const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
   const duration = twitchLive ? 0 : stream ? stream.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
@@ -186,6 +190,19 @@ export default function Page() {
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
 
   const leaveRoomCinema = useEffectEvent(() => { void cinema.toggle(); });
+  useEffect(() => {
+    if (!youtubeId) return;
+    const controller = new AbortController();
+    void fetch(`/api/youtube/${encodeURIComponent(youtubeId)}/chapters`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const { chapters } = await response.json() as { chapters: YoutubeChapter[] };
+        if (!controller.signal.aborted && Array.isArray(chapters)) setChapterMetadata({ id: youtubeId, chapters });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [youtubeId]);
+
   useEffect(() => {
     if (isTwitch && cinema.active) leaveRoomCinema();
   }, [cinema.active, isTwitch]);
@@ -805,7 +822,7 @@ export default function Page() {
                 </>}
                 <button className="icon-btn next-control" type="button" title={upcoming ? `Vidéo suivante · ${upcoming.title}` : "Vidéo suivante"} aria-label="Vidéo suivante" disabled={!upcoming || !canControl} onClick={() => void send({ action: "next", key: current?.key })}><SkipForward size={20}/></button>
                 {twitchLive ? <span className="twitch-live-label">Direct Twitch</span> :
-                  <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration}
+                  <PlaybackTimeline key={current?.key ?? ""} clock={clock} duration={duration} chapters={chapters}
                     disabled={!current || !duration || !canControl || Boolean(playerError)} onSeek={updatePlayback}/>}
                 {!stream && <button className="icon-btn sync-button" type="button" title={reading ? `Resynchroniser · lecteur ${reading.time.toFixed(2)} s · écart ${reading.drift.toFixed(2)} s · vitesse ${playbackRateLabel(reading.rate)}` : "Resynchroniser"} aria-label="Resynchroniser mon lecteur" disabled={!current || Boolean(playerError)} onClick={() => {
                   const active = live.current?.state.playback;
