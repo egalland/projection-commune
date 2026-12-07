@@ -171,11 +171,15 @@ export function PlaybackTimeline({ clock, duration, disabled, chapters, onSeek }
           onBlur={() => { if (inputPreview.current !== null) commit(inputPreview.current); }}/>
         {activeChapter && <div className="timeline-chapters" data-deposit-control>
           <div className="chapter-rail" role="group" aria-label="Chapitres YouTube" style={{ insetInline: thumbRadius }}>
-            {visibleChapters?.map((chapter) => {
+            {visibleChapters?.map((chapter, index) => {
               const label = `Aller au chapitre ${chapter.title} (${timecode(chapter.start)})`;
+              const previous = visibleChapters[index - 1]?.start ?? -duration;
+              const next = visibleChapters[index + 1]?.start ?? duration * 2;
+              const gap = Math.min(chapter.start - previous, next - chapter.start);
               return <button key={chapter.start} className="chapter-mark" type="button" aria-label={label} title={label}
                 aria-current={chapter === activeChapter ? "true" : undefined} disabled={disabled}
-                style={{ left: `${chapter.start / duration * 100}%` }} onClick={() => commit(chapter.start)}/>;
+                style={{ left: `${chapter.start / duration * 100}%`, width: `min(10px, ${gap / duration * 100}%)` }}
+                onClick={() => commit(chapter.start)}/>;
             })}
           </div>
           <select className="chapter-select" aria-label={`Chapitres YouTube : ${activeChapter.title}`} title={activeChapter.title}

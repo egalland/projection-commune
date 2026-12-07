@@ -12,7 +12,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 
 Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser les curseurs et les effets. Dans les réglages, **Voir mon style de curseur** affiche pour toi le style intégré ou le PNG choisi. **Partager mon curseur** contrôle sa visibilité pour les autres.
 
-Quand YouTube fournit des chapitres, leurs repères et le titre du chapitre en cours apparaissent sur la barre du salon. Clique sur un repère ou choisis un chapitre dans la liste sous la barre pour y déplacer la lecture synchronisée.
+Quand YouTube fournit des chapitres, leurs repères et le titre du chapitre en cours apparaissent sur la barre du salon. Clique sur un repère ou choisis un chapitre dans la liste sous la barre pour y déplacer la lecture synchronisée. La liste donne accès à chaque chapitre, même quand les repères sont très proches.
 
 ## Ajouter des vidéos depuis YouTube
 
