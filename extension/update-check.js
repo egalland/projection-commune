@@ -3,12 +3,18 @@ export const updateStorageKey = "projection-extension-version";
 const updateAlarm = "projection-extension-update";
 const manifest = chrome.runtime.getManifest();
 const installedParts = manifest.version.split(".").map(Number);
-const versionPattern = /^\d{1,5}(?:\.\d{1,5}){0,3}$/;
+const versionPattern = /^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){0,3}$/;
 let pendingCheck;
 
-export function availableVersion(version) {
+function versionParts(version) {
   if (typeof version !== "string" || !versionPattern.test(version)) return null;
   const parts = version.split(".").map(Number);
+  return parts.some(Boolean) && parts.every((part) => part <= 65535) ? parts : null;
+}
+
+export function availableVersion(version) {
+  const parts = versionParts(version);
+  if (!parts) return null;
   for (let index = 0; index < 4; index++) {
     const difference = (parts[index] ?? 0) - (installedParts[index] ?? 0);
     if (difference) return difference > 0 ? version : null;
@@ -37,7 +43,7 @@ async function fetchUpdate() {
   });
   if (!response.ok) throw new Error("Vérification de la mise à jour indisponible.");
   const { version } = await response.json();
-  if (typeof version !== "string" || !versionPattern.test(version)) throw new Error("Version de l’extension invalide.");
+  if (!versionParts(version)) throw new Error("Version de l’extension invalide.");
   await chrome.storage.local.set({ [updateStorageKey]: version });
   return availableVersion(version);
 }

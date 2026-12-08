@@ -97,3 +97,4 @@ a { color: var(--accent); }
 #update-available { display: grid; justify-items: start; gap: 7px; }
 #available-version { color: #ffc177; font-weight: 750; }
 #download-update { font-weight: 700; }
+#reload-extension { justify-self: start; }
