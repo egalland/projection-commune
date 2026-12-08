@@ -52,13 +52,13 @@ Dépose une image, un GIF animé ou une vidéo sur le calque, ou ajoute un fichi
 
 Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. Fais glisser les poignées d’inclinaison sur le haut et le côté du cadre pour tourner autour des axes horizontal et vertical. Tu peux aussi les utiliser au clavier avec les flèches. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
 
-Sous une image ou un GIF, tu peux ajouter un texte de 240 caractères maximum. Le texte suit les rotations du média et s’ajuste à sa taille et à la longueur du message. Laisse la **Durée d’affichage en secondes** vide pour garder l’image jusqu’à son retrait. Saisis de 1 à 100 000 secondes pour qu’elle disparaisse automatiquement. Clique sur l’image une fois envoyée, modifie ses réglages et clique sur **Appliquer**. Si tu changes la durée, le compte à rebours repart au moment de l’application.
+Sous une image ou un GIF, tu peux ajouter un texte de 240 caractères maximum. Le texte suit les rotations du média et s’ajuste à sa taille et à la longueur du message. Le réglage **Opacité de l’image** va de 0 à 100 % et s’affiche chez toi pendant le réglage. Le salon reçoit la valeur quand tu cliques sur **Envoyer** ou **Appliquer**. Laisse la **Durée d’affichage en secondes** vide pour garder l’image jusqu’à son retrait. Saisis de 1 à 100 000 secondes pour qu’elle disparaisse automatiquement. Clique sur l’image une fois envoyée, modifie ses réglages et clique sur **Appliquer**. Si tu changes la durée, le compte à rebours repart au moment de l’application.
 
 Les GIF gardent leur animation pendant leur affichage. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Sous l’aperçu, tu peux choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum qui suit ses rotations.
 
 Clique sur une vidéo déjà envoyée pour rouvrir ses réglages. Modifie le texte, le son pour le salon ou la boucle, puis clique sur **Appliquer**. Le salon reçoit les nouveaux réglages pendant la lecture. Si tu désactives la boucle, la vidéo se termine à la fin du passage en cours.
 
-Clique à côté du menu d’une vidéo du calque pour le fermer, puis sur la vidéo pour le rouvrir. Une vidéo en préparation conserve sa position et ses réglages quand tu fermes son menu.
+Clique à côté du menu d’une image ou d’une vidéo du calque pour le fermer. Clique à nouveau sur le média pour retrouver ses réglages en cours. Un média en préparation garde aussi sa position.
 
 Une vidéo ordinaire se lance une fois par participant et disparaît à la fin. Une vidéo en boucle reste sur le calque jusqu’à son retrait ou pendant 24 heures au maximum.
 

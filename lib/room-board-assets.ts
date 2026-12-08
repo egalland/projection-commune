@@ -7,7 +7,7 @@ import { filmLifetime, filmPartSize } from "./film-format";
 import {
   boardAssetId, boardAssetType, boardGifBytes, boardImageLifetimeMaxSeconds, boardMediaPath,
   boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
-  readBoardAspect, readBoardBox, type BoardImage, type BoardVideo,
+  readBoardAspect, readBoardBox, readBoardOpacity, type BoardImage, type BoardVideo,
 } from "./room-board";
 import { presenceWindow } from "./room-signals";
 import { RequestError } from "./rooms";
@@ -40,6 +40,13 @@ export function readBoardImageLifetime(value: unknown) {
     throw new RequestError(400, `La durée d’affichage doit être comprise entre 1 et ${boardImageLifetimeMaxSeconds} secondes.`);
   }
   return value;
+}
+
+export function readBoardImageOpacity(value: unknown) {
+  if (value === undefined) return value;
+  const opacity = readBoardOpacity(value);
+  if (opacity === null) throw new RequestError(400, "L’opacité de l’image doit être comprise entre 0 et 100 %.");
+  return opacity;
 }
 
 function readBoardAngle(value: unknown) {
@@ -203,6 +210,7 @@ export async function updateBoardMediaOptions(code: string, id: string, generati
     ...(loop === undefined ? {} : { loop: loop || null }),
     ...(caption === undefined ? {} : { caption: caption || null }),
     ...(lifetime === undefined ? {} : { lifetime, expiresAt: lifetime === null ? null : now + lifetime * 1000 }),
+    opacity: image ? readBoardImageOpacity(input.opacity) : undefined,
     ...readBoardTilts(input),
   });
   if (patch === "{}") throw new RequestError(400, "Choisis au moins un réglage à modifier.");
@@ -313,6 +321,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
     ? { muted: undefined, loop: undefined, caption: readBoardCaption(input.caption) }
     : readVideoOptions(input);
   const lifetime = isGif ? readBoardImageLifetime(input.lifetime) : undefined;
+  const opacity = isGif ? readBoardImageOpacity(input.opacity) : undefined;
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -335,7 +344,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const now = Date.now();
   const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...angles, ...(caption ? { caption } : {}) };
   const item: BoardImage | BoardVideo = isGif
-    ? { ...visual, kind: "image", mime: "image/gif", ...(lifetime == null ? {} : { lifetime, expiresAt: now + lifetime * 1000 }) }
+    ? { ...visual, kind: "image", mime: "image/gif", opacity, ...(lifetime == null ? {} : { lifetime, expiresAt: now + lifetime * 1000 }) }
     : { ...visual, kind: "video", duration: duration as number,
       expiresAt: now + (loop ? filmLifetime : Math.ceil((duration as number) * 1000) + videoGrace),
       ...(muted ? { muted } : {}), ...(loop ? { loop } : {}) };

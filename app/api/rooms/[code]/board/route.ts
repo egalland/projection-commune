@@ -4,7 +4,8 @@ import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
 import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardAspect, readBoardBox, type BoardItem } from "@/lib/room-board";
 import {
-  boardImageUnexpired, boardItemExpiresAt, readBoardCaption, readBoardFrameAngles, readBoardImageLifetime, updateBoardMediaOptions,
+  boardImageUnexpired, boardItemExpiresAt, readBoardCaption, readBoardFrameAngles, readBoardImageLifetime, readBoardImageOpacity,
+  updateBoardMediaOptions,
 } from "@/lib/room-board-assets";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
@@ -172,8 +173,9 @@ export async function POST(request: Request, { params }: Context) {
         const angles = readBoardFrameAngles(input);
         const caption = readBoardCaption(input.caption);
         const lifetime = readBoardImageLifetime(input.lifetime);
+        const opacity = readBoardImageOpacity(input.opacity);
         image = readImage(input.image);
-        item = { id, kind: "image", box, ...(aspect === null ? {} : { aspect }), ...angles,
+        item = { id, kind: "image", box, opacity, ...(aspect === null ? {} : { aspect }), ...angles,
           ...(caption ? { caption } : {}), ...(lifetime == null ? {} : { lifetime, expiresAt: now + lifetime * 1000 }) };
       } else if (action === "stroke" || action === "erase") {
         const { points, color, width, gesture } = input;

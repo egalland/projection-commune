@@ -1,6 +1,7 @@
 import { filmType } from "@/lib/film-format";
 import {
   boardGifBytes, boardImageLifetimeMaxSeconds, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds, readBoardAspect, readBoardBox,
+  readBoardOpacity,
   type BoardBox,
 } from "@/lib/room-board";
 
@@ -20,7 +21,7 @@ export type PreparedBoardVideo = PreparedBoardFrame & {
   loop: boolean;
 };
 
-export type PreparedBoardImage = PreparedBoardFrame & { lifetime?: number };
+export type PreparedBoardImage = PreparedBoardFrame & { lifetime?: number; opacity?: number };
 
 type KeptFile = { blob: Blob; name: string; lastModified: number };
 type KeptFrame = KeptFile & Omit<PreparedBoardFrame, "file">;
@@ -118,9 +119,9 @@ function readImageRecord(value: unknown): KeptImageRecord | null {
   const gif = blob.type === "image/gif" || /\.gif$/i.test(name);
   if (gif ? blob.size < 12 || blob.size > boardGifBytes
     : !stillSourceType.test(blob.type) || blob.size > stillSourceBytes) return null;
-  const { lifetime } = value as Partial<KeptImageRecord>;
+  const { lifetime, opacity } = value as Partial<KeptImageRecord>;
   if (lifetime !== undefined && (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > boardImageLifetimeMaxSeconds)) return null;
-  return { ...frame, lifetime };
+  return { ...frame, lifetime, opacity: readBoardOpacity(opacity) ?? undefined };
 }
 
 function loadRecord<T extends KeptFrame>(code: string, key: string, read: (value: unknown) => T | null) {

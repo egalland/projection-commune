@@ -16,7 +16,7 @@ export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
 type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number; tiltX?: number; tiltY?: number };
 export type BoardImage = BoardMediaFrame & {
-  id: string; kind: "image"; mime?: "image/gif"; caption?: string; lifetime?: number; expiresAt?: number;
+  id: string; kind: "image"; mime?: "image/gif"; caption?: string; lifetime?: number; expiresAt?: number; opacity?: number;
 };
 export type BoardVideo = BoardMediaFrame & {
   id: string; kind: "video"; expiresAt: number; duration: number; muted?: boolean; loop?: boolean; caption?: string;
@@ -47,4 +47,8 @@ export function readBoardBox(input: unknown): BoardBox | null {
 export function readBoardAspect(input: unknown): number | null {
   return typeof input === "number" && Number.isFinite(input) && input >= 1 / boardScale && input <= boardScale
     ? input : null;
+}
+
+export function readBoardOpacity(input: unknown): number | null {
+  return typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 1 ? input : null;
 }
