@@ -26,6 +26,8 @@ Depuis l’extension **1.6.0**, le badge **Déjà lancée dans ce salon** signal
 
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 
+À partir de la version **1.6.1**, un **!** sur l’icône La commune indique qu’une mise à jour est disponible. Ouvre l’extension pour télécharger le ZIP, puis suis les étapes de rechargement du [guide d’installation](extension/README.md).
+
 ## Regarder Prime Video ou Netflix ensemble
 
 1. Installez l’extension La commune **1.5.0** ou une version plus récente dans vos navigateurs et associez-la au même salon.

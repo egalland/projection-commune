@@ -25,6 +25,6 @@ Sur Prime Video et Netflix, clique sur la pastille **LC** pour retrouver **Ajout
 
 ## Mettre à jour l’extension
 
-La version installée apparaît en bas du panneau. L’extension vérifie à l’ouverture si le site propose une version plus récente. Tu peux aussi cliquer sur **Vérifier la mise à jour**.
+Un **!** signale une nouvelle version sur l’icône de La commune dans le navigateur et en haut de son panneau. Clique sur le **!** du panneau pour accéder au téléchargement. L’extension vérifie au démarrage du navigateur, environ chaque heure et à l’ouverture du panneau. La version installée et le bouton **Vérifier la mise à jour** apparaissent en bas.
 
-Quand une mise à jour est proposée, télécharge le ZIP et décompresse-le dans le dossier déjà chargé dans ton navigateur, en remplaçant les fichiers. Clique sur **Recharger l’extension**, puis actualise l’onglet vidéo. Si le navigateur le demande, autorise l’accès au site vidéo. L’association au salon est conservée.
+L’installation non empaquetée se met à jour depuis son dossier local. Clique sur **Télécharger la mise à jour**, puis remplace les fichiers du dossier déjà chargé avec ceux du ZIP. Clique sur **Recharger après extraction** et actualise l’onglet vidéo. L’association au salon et le pseudo sont conservés si tu gardes le même dossier.

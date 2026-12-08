@@ -1,4 +1,7 @@
-const site = "https://projection-commune.emmanuel-galland117.chatgpt.site";
+import { extensionSite as site, refreshUpdate, watchUpdates } from "./update-check.js";
+
+watchUpdates();
+
 const storageKey = "projection-room";
 const codePattern = /^[a-f0-9]{12}$/;
 const videoPattern = /^[A-Za-z0-9_-]{11}$/;
@@ -112,6 +115,7 @@ async function handleMessage(message, sender) {
   if (!fromPopup && !(fromYoutube && ["status", "set-video"].includes(action)) && !fromStream) {
     throw new Error("Commande de l’extension invalide.");
   }
+  if (fromPopup && action === "check-update") return refreshUpdate();
   const { [storageKey]: stored } = await chrome.storage.local.get(storageKey);
   const connection = codePattern.test(stored?.code ?? "") && /^[a-f0-9]{32}$/.test(stored?.token ?? "") ? stored : null;
   if (action === "link") {

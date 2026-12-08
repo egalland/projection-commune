@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "La commune",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Ajoutez des vidéos à La commune et synchronisez vos lectures sur Prime Video et Netflix.",
-  "permissions": ["storage", "activeTab"],
+  "permissions": ["storage", "activeTab", "alarms"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },

@@ -11,7 +11,13 @@
 <body>
   <header class="masthead">
     <span class="brand-icon" aria-hidden="true">▶</span>
-    <div><h1>La commune</h1><p id="room-name">Aucun salon associé</p></div>
+    <div>
+      <div class="masthead-title">
+        <h1>La commune</h1>
+        <a id="update-notice" href="#update-available" aria-label="Mise à jour disponible" hidden>!</a>
+      </div>
+      <p id="room-name">Aucun salon associé</p>
+    </div>
     <button id="settings" class="quiet" type="button" aria-controls="connection" aria-expanded="true" hidden>Salon</button>
   </header>
   <main>
@@ -41,10 +47,11 @@
       <button id="check-update" class="quiet" type="button">Vérifier la mise à jour</button>
     </div>
     <p id="update-status" role="status" hidden></p>
-    <div id="update-available" hidden>
+    <div id="update-available" tabindex="-1" hidden>
+      <p id="available-version"></p>
       <a id="download-update" target="_blank" rel="noopener">Télécharger la mise à jour</a>
-      <p>Décompresse le ZIP dans le dossier actuel de l’extension, puis recharge-la et actualise l’onglet vidéo.</p>
-      <button id="reload-extension" class="quiet" type="button">Recharger l’extension</button>
+      <p>Remplace les fichiers du dossier actuel avec ceux du ZIP. Recharge ensuite l’extension et actualise l’onglet vidéo.</p>
+      <button id="reload-extension" class="quiet" type="button">Recharger après extraction</button>
     </div>
   </footer>
 </body>

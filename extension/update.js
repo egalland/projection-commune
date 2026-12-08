@@ -1,21 +1,26 @@
-const site = "https://projection-commune.emmanuel-galland117.chatgpt.site";
+import { availableVersion, extensionSite, savedAvailableVersion, updateStorageKey } from "./update-check.js";
+
 const installed = chrome.runtime.getManifest().version;
 const label = document.getElementById("extension-version");
 const check = document.getElementById("check-update");
 const status = document.getElementById("update-status");
 const available = document.getElementById("update-available");
+const notice = document.getElementById("update-notice");
+const versionLabel = document.getElementById("available-version");
 const download = document.getElementById("download-update");
 
 label.textContent = `Version ${installed}`;
 
-function isNewer(latest, current) {
-  const availableParts = latest.split(".").map(Number);
-  const installedParts = current.split(".").map(Number);
-  for (let index = 0; index < 4; index++) {
-    const difference = (availableParts[index] ?? 0) - (installedParts[index] ?? 0);
-    if (difference) return difference > 0;
+function renderUpdate(version) {
+  available.hidden = !version;
+  notice.hidden = !version;
+  if (version) {
+    const text = `Version ${version} disponible`;
+    versionLabel.textContent = text;
+    notice.title = text;
+    notice.setAttribute("aria-label", `Mise à jour disponible · ${text}`);
+    download.href = `${extensionSite}/extension-projection-commune.zip?v=${version}`;
   }
-  return false;
 }
 
 function announce(text) {
@@ -28,23 +33,19 @@ async function checkUpdate(manual = false) {
   check.disabled = true;
   if (manual) announce("Vérification…");
   try {
-    const response = await fetch(`${site}/api/extension/version`, {
-      cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(6000),
-    });
-    if (!response.ok) throw new Error();
-    const { version } = await response.json();
-    if (typeof version !== "string" || !/^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(version)) throw new Error();
-    const newer = isNewer(version, installed);
-    available.hidden = !newer;
-    if (newer) {
-      download.href = `${site}/extension-projection-commune.zip?v=${version}`;
-      announce(`Version ${version} disponible.`);
-    } else announce(manual ? "Ton extension est à jour." : "");
+    const response = await chrome.runtime.sendMessage({ action: "check-update" });
+    if (!response?.ok) throw new Error();
+    const version = response.room;
+    renderUpdate(version);
+    announce(!manual ? "" : version ? `Version ${version} disponible.` : "Ton extension est à jour.");
   } catch {
     if (manual) announce("Vérification indisponible. Réessaie dans un instant.");
   } finally { check.disabled = false; }
 }
 
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && updateStorageKey in changes) renderUpdate(availableVersion(changes[updateStorageKey].newValue));
+});
 check.addEventListener("click", () => void checkUpdate(true));
 document.getElementById("reload-extension").addEventListener("click", () => chrome.runtime.reload());
-void checkUpdate();
+void savedAvailableVersion().then(renderUpdate).catch(() => {}).finally(() => checkUpdate());
