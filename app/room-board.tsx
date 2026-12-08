@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, Eraser, FileVideo, ImagePlus, Move, Pencil, Pipette, RotateCw, Trash2, Undo2, X } from "lucide-react";
+import { Eye, EyeOff, Eraser, FileVideo, ImagePlus, Move, Pencil, Pipette, Rotate3D, RotateCw, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { filmType } from "@/lib/film-format";
 import { fitBoardBox, resizeBoardBox, type BoardResizeAxis } from "@/lib/board-transform";
@@ -24,7 +24,12 @@ type KeptStorageStatus = "load" | "saving" | "saved" | "save" | "remove" | null;
 export type BoardQuickImage = { code: string; label: string; sendAt(clientX: number, clientY: number): void };
 export type BoardQuickVideo = BoardQuickImage & { muted: boolean };
 type Transformable = Visual | MediaDraft;
-type ImageAction = "move" | BoardResizeAxis | "rotate";
+const tiltHandles = [
+  { axis: "tiltX", label: "Incliner sur l’axe horizontal" },
+  { axis: "tiltY", label: "Incliner sur l’axe vertical" },
+] as const;
+type TiltAxis = (typeof tiltHandles)[number]["axis"];
+type ImageAction = "move" | BoardResizeAxis | "rotate" | TiltAxis;
 type Gesture = { pointer: number; generation: number } & (
   { ink: BoardInk; group: string } |
   { origin: BoardPoint; originAngle: number; original: Transformable; image: Transformable; action: ImageAction; changed?: boolean }
@@ -34,6 +39,14 @@ type LiveWrite = { id: string; action: string; data: Record<string, unknown>; ge
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
 const normalAngle = (angle: number) => ((Math.round(angle) % 360 + 540) % 360) - 180;
 const mediaAspect = (width: number, height: number) => Math.min(boardScale, Math.max(1 / boardScale, width / height));
+const isTiltAxis = (action: ImageAction): action is TiltAxis => action === "tiltX" || action === "tiltY";
+const tiltWriteKey = (id: string) => `${id}:tilt`;
+
+function tiltMedia<T extends Transformable>(media: T, axis: TiltAxis, degrees: number): T {
+  const previous = media[axis] ?? 0;
+  const angle = clamp(previous + degrees, -180, 180);
+  return angle === previous ? media : { ...media, [axis]: angle };
+}
 function mergeItems(previous: BoardItem[], incoming: BoardItem[]) {
   const merged = new Map(previous.map((item) => [item.id, item]));
   for (const item of incoming) merged.set(item.id, item);
@@ -519,9 +532,26 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     setMediaDraft(next);
   }
 
-  function updateMediaDraftFrame({ id, box, aspect, angle }: MediaDraft) {
+  function updateMediaDraftFrame(media: MediaDraft, axis?: TiltAxis) {
+    const { id, box, aspect, angle } = media;
     const current = mediaDraftRef.current;
-    if (current?.id === id) updateMediaDraft({ ...current, box, aspect, angle });
+    if (current?.id === id) updateMediaDraft({ ...current, box, aspect, angle, ...(axis ? { [axis]: media[axis] } : {}) });
+  }
+
+  function tiltOrigin(image: Transformable, axis: TiltAxis) {
+    const activePreview = draft && isVisual(draft) && draft.id === image.id ? draft : image;
+    const pending = mediaEdit?.id === image.id ? mediaEdit.patch[axis] : undefined;
+    return pending === undefined ? activePreview : { ...activePreview, [axis]: pending };
+  }
+
+  function previewTilt(image: Visual, axis: TiltAxis) {
+    setMediaEdit((current) => {
+      if (current?.id !== image.id || current.patch[axis] === undefined) return current;
+      const patch = { ...current.patch };
+      delete patch[axis];
+      return { id: current.id, patch };
+    });
+    setDraft(image);
   }
 
   function updateMediaDraftOptions<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]) {
@@ -810,25 +840,41 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     }
     liveTimer.current = window.setTimeout(() => {
       liveTimer.current = null;
-      const next = writes.current.values().next().value;
-      if (!next || stopped.current) {
+      const entry = writes.current.entries().next().value;
+      if (!entry || stopped.current) {
         flushLive();
         return;
       }
-      writes.current.delete(next.id);
+      const [key, next] = entry;
+      writes.current.delete(key);
       sendingLive.current = true;
       lastSent.current = performance.now();
       void save(next.id, next.action, next.data, next.generation).finally(() => {
-        if (next.final && !writes.current.has(next.id)) setDraft((current) => current?.id === next.id ? null : current);
+        if (next.final && !writes.current.has(next.id) && !writes.current.has(tiltWriteKey(next.id))) {
+          setDraft((current) => current?.id === next.id ? null : current);
+        }
         sendingLive.current = false;
         flushLive();
       });
     }, Math.max(0, 90 - (performance.now() - lastSent.current)));
   }
 
+  function queueTilt(image: Visual, axis: TiltAxis, final: boolean, generation = clock.current.generation) {
+    const action = image.kind === "image" ? "image-options" : "video-options";
+    const key = tiltWriteKey(image.id);
+    const pending = writes.current.get(key);
+    const data = { ...pending?.data, [axis]: image[axis] ?? 0 };
+    writes.current.set(key, { id: image.id, action, generation, data, final });
+    flushLive();
+  }
+
   function publishGesture(active: Gesture, final = false) {
     const item = "ink" in active ? active.ink : active.image;
     if (item.kind === "video-draft" || item.kind === "image-draft") return;
+    if (!("ink" in active) && isTiltAxis(active.action)) {
+      if (isVisual(item)) queueTilt(item, active.action, final, active.generation);
+      return;
+    }
     const update: LiveWrite = {
       id: item.id, action: isVisual(item) ? "move" : item.kind, generation: active.generation, final,
       data: "ink" in active ? { ...active.ink, gesture: active.group } : {
@@ -924,11 +970,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   function startImage(event: PointerEvent, image: Transformable, action: ImageAction) {
     if (tool === "draw" || tool === "erase" || confirmClear || clearing || gesture.current || undoBusy.current || event.button !== 0 || !layer.current) return;
+    if (isTiltAxis(action) && savingVideoOptions.current) return;
     event.preventDefault();
     event.stopPropagation();
     setMode("image");
     setSelected(image.id);
-    const original = action === "move" || action === "rotate" || image.aspect ? image
+    const original = isTiltAxis(action) ? tiltOrigin(image, action)
+      : action === "move" || action === "rotate" || image.aspect ? image
       : { ...image, aspect: legacyVideoAspects[image.id] ?? mediaAspect(image.box.w * viewportAspect, image.box.h) };
     gesture.current = { pointer: event.pointerId, generation: clock.current.generation, origin: point(event), originAngle: pointerAngle(event, image.box), original, image: original, action };
     layer.current.setPointerCapture(event.pointerId);
@@ -977,15 +1025,20 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       const radians = angle * Math.PI / 180;
       const x = dx * Math.cos(radians) + dy * Math.sin(radians) * area.height / area.width;
       const y = dy * Math.cos(radians) - dx * Math.sin(radians) * area.width / area.height;
-      active.image = resizeMedia(original, x, y, action, event.shiftKey, area.width / area.height);
+      if (isTiltAxis(action)) {
+        const pixels = action === "tiltX" ? y * area.height / boardScale : x * area.width / boardScale;
+        active.image = tiltMedia(original, action, pixels * 1.2);
+      } else active.image = resizeMedia(original, x, y, action, event.shiftKey, area.width / area.height);
     } else {
       active.image = { ...original, box: placed(box, dx, dy) };
     }
     if (JSON.stringify(active.image) === JSON.stringify(previousImage)) return;
     active.changed = true;
-    if (isMediaDraft(active.image)) updateMediaDraftFrame(active.image);
+    const axis = isTiltAxis(active.action) ? active.action : undefined;
+    if (isMediaDraft(active.image)) updateMediaDraftFrame(active.image, axis);
     else {
-      setDraft(active.image);
+      if (axis) previewTilt(active.image, axis);
+      else setDraft(active.image);
       publishGesture(active);
     }
   }
@@ -1237,6 +1290,18 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     setMode("image");
     setSelected(image.id);
     const [dx, dy] = delta;
+    if (isTiltAxis(action)) {
+      if (savingVideoOptions.current) return;
+      const original = tiltOrigin(image, action);
+      const updated = tiltMedia(original, action, (dx || dy) * 5);
+      if (updated === original) return;
+      if (isMediaDraft(updated)) updateMediaDraftFrame(updated, action);
+      else {
+        previewTilt(updated, action);
+        queueTilt(updated, action, true);
+      }
+      return;
+    }
     const updated = action === "move" ? { ...image, box: placed(image.box, dx * 15, dy * 15) }
       : action === "rotate" ? { ...image, angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) }
       : resizeMedia(image, dx * 15, dy * 15, action, event.shiftKey, viewportAspect);
@@ -1273,7 +1338,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     else ink.push(draft);
   }
   const editable = open && ready && !confirmClear && !clearing && !undoing && (tool === "view" || tool === "image");
-  const displayedMediaOptions = editedMedia && mediaEdit ? { ...mediaOptions(editedMedia), ...mediaEdit.patch } : undefined;
+  const editedFrame = draft && isVisual(draft) && draft.id === editedMedia?.id ? draft : editedMedia;
+  const displayedMediaOptions = editedMedia && mediaEdit && editedFrame ? { ...mediaOptions(editedMedia),
+    tiltX: editedFrame.tiltX ?? 0, tiltY: editedFrame.tiltY ?? 0, ...mediaEdit.patch } : undefined;
   const draftLifetimeInvalid = mediaDraft?.kind === "image-draft" && imageLifetime(mediaDraft.lifetimeText) === null;
   const optionsLifetimeInvalid = editedMedia?.kind === "image" && displayedMediaOptions && imageLifetime(displayedMediaOptions.lifetime) === null;
 
@@ -1293,8 +1360,8 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         const editing = canTransform && (image.id === selected || settingsAttached);
         const description = video ? "la vidéo" : "l’image";
         const settingsLabel = "Modifier les réglages de " + description;
-        const tiltX = (settingsAttached ? displayedMediaOptions?.tiltX : undefined) ?? image.tiltX ?? 0;
-        const tiltY = (settingsAttached ? displayedMediaOptions?.tiltY : undefined) ?? image.tiltY ?? 0;
+        const tiltX = (settingsAttached ? displayedMediaOptions?.tiltX : undefined) ?? visibleImage.tiltX ?? 0;
+        const tiltY = (settingsAttached ? displayedMediaOptions?.tiltY : undefined) ?? visibleImage.tiltY ?? 0;
         return <div key={image.id} ref={privatePreview ? previewVideo : settingsAttached ? settingsVideo : undefined}
           className="room-board-image" data-board-image data-selected={editing || undefined}
           data-board-video-draft={image.kind === "video-draft" || undefined}
@@ -1331,6 +1398,10 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
               }}><X size={14}/></button>
             <button type="button" className="room-board-handle room-board-rotate" aria-label={`Faire pivoter ${description}`} title="Fais glisser pour faire pivoter"
               onPointerDown={(event) => startImage(event, image, "rotate")} onKeyDown={(event) => imageKeys(event, image, "rotate")}><RotateCw size={13}/></button>
+            {tiltHandles.map(({ axis, label }) => <button key={axis} type="button"
+              className={`room-board-handle room-board-tilt ${axis === "tiltX" ? "room-board-tilt-x" : "room-board-tilt-y"}`}
+              aria-label={label} title={label} onPointerDown={(event) => startImage(event, image, axis)}
+              onKeyDown={(event) => imageKeys(event, image, axis)}><Rotate3D size={13} aria-hidden="true"/></button>)}
             {(["width", "height", "both"] as const).map((axis) => <button key={axis} type="button"
               className={`room-board-handle room-board-resize room-board-resize-${axis}`}
               aria-label={axis === "width" ? `Modifier la largeur de ${description}`

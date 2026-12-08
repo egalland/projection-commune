@@ -48,7 +48,7 @@ Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choi
 
 Dépose une image, un GIF animé ou une vidéo sur le calque, ou ajoute un fichier depuis ses outils. Place le média dans l’aperçu privé, puis clique sur **Envoyer** pour l’afficher dans le salon. Tu peux aussi coller une capture d’écran avec **Ctrl+V** ou **⌘V**. Son aperçu est centré à la taille d’origine dans la limite de la fenêtre et réduit proportionnellement si elle déborde. Les captures suivent les mêmes limites et la même compression que les autres images.
 
-Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. Les réglages de l’image et de la vidéo permettent aussi de les incliner autour des axes horizontal et vertical. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
+Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. Fais glisser les poignées d’inclinaison sur le haut et le côté du cadre pour tourner autour des axes horizontal et vertical. Tu peux aussi les utiliser au clavier avec les flèches. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
 
 Sous une image ou un GIF, tu peux ajouter un texte de 240 caractères maximum. Le texte suit les rotations du média et s’ajuste à sa taille et à la longueur du message. Laisse la **Durée d’affichage en secondes** vide pour garder l’image jusqu’à son retrait. Saisis de 1 à 100 000 secondes pour qu’elle disparaisse automatiquement. Clique sur l’image une fois envoyée, modifie ses réglages et clique sur **Appliquer**. Si tu changes la durée, le compte à rebours repart au moment de l’application.
 
@@ -61,6 +61,12 @@ Une vidéo ordinaire se lance une fois par participant et disparaît à la fin. 
 Clique sur **Garder pour le clic droit** pour conserver une image et une vidéo dans ce navigateur pour ce salon, chacune avec ses réglages. Elles sont disponibles après un rechargement ou quand tu reviens dans le salon. Fais un clic droit à l’endroit voulu et choisis **Envoyer l’image prête** ou **Envoyer la vidéo prête** dans la palette d’effets. Les raccourcis sont privés. Pour remplacer un média gardé, garde un autre fichier du même type. Tu peux retirer chaque raccourci depuis le menu **Calque partagé**.
 
 Dans **Calque partagé**, le volume et la sourdine personnels s’appliquent aux vidéos envoyées avec du son, y compris les suivantes. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon le réglage de la vidéo et le tien.
+
+## Jouer à Trait commun
+
+Clique sur la manette **Trait commun** à côté du bouton **Calque** dans la playlist. La partie démarre dès que deux participants sont présents. À chaque manche, un joueur voit le mot et a une minute pour dessiner avec les couleurs, les épaisseurs de pinceau et la gomme. Les autres voient des lettres à compléter et proposent un mot dans la discussion. Une réponse proche donne un indice personnel. Trouver vite rapporte jusqu’à 100 points, et chaque bonne réponse rapporte 25 points au dessinateur. Le mot est révélé à la fin de la manche.
+
+Le jeu se superpose à la vidéo et au calque partagé. Le pinceau du jeu prend la main dans la zone vidéo quand c’est ton tour de dessiner. Pendant que tu devines, tu peux continuer à utiliser les outils du calque. Après dix manches, le classement s’affiche. Clique sur **Rejouer** pour relancer une partie avec le salon, ou sur **Trait commun** pour fermer le jeu.
 
 ## Partager un film avec VLC direct
 

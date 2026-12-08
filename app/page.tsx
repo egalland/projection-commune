@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ArrowUp, ArrowDown, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film,
+  ArrowUp, ArrowDown, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film, Gamepad2,
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, PenLine, Play, Plus, Puzzle,
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
@@ -18,6 +18,7 @@ import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubePointerSurface } from "./room-surface";
 import { RoomBoard, type BoardQuickImage, type BoardQuickVideo } from "./room-board";
+import { RoomDrawingGame, useRoomDrawingGame } from "./room-drawing-game";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 import type { YoutubeChapter } from "@/lib/youtube-chapters";
@@ -110,6 +111,7 @@ export default function Page() {
   const [url, setUrl] = useState("");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("room");
   const [chat, setChat] = useState("");
+  const [guessFeedback, setGuessFeedback] = useState<{ code: string; roundId: string; result: "correct" | "close" | "wrong" } | null>(null);
   const [mark, setMark] = useState(false);
   const [notice, setNotice] = useState("");
   const [dialogError, setDialogError] = useState("");
@@ -152,6 +154,7 @@ export default function Page() {
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
   const stageSlot = useRef<HTMLDivElement>(null);
+  const drawing = useRoomDrawingGame({ code: room?.code, getToken, onError: setNotice });
   const fileInput = useRef<HTMLInputElement>(null);
   const filmUpload = useRef<{ code: string; controller: AbortController } | null>(null);
 
@@ -192,6 +195,14 @@ export default function Page() {
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
 
   const leaveRoomCinema = useEffectEvent(() => { void cinema.toggle(); });
+  const revealDrawingChat = useEffectEvent(() => {
+    setCinemaControls(true);
+    setCinemaChat(true);
+  });
+  useEffect(() => {
+    if (cinema.active && drawing.active) revealDrawingChat();
+  }, [cinema.active, drawing.active]);
+
   useEffect(() => {
     if (!youtubeId) return;
     const controller = new AbortController();
@@ -500,11 +511,20 @@ export default function Page() {
     event.preventDefault();
     if (!chat.trim() || sending) return;
     setSending(true);
-    if (await send({ action: "message", body: chat, mark })) {
+    try {
+      if (room && drawing.canGuess) {
+        const { code } = room;
+        const roundId = drawing.roundId;
+        const result = await drawing.guess(chat);
+        if (result === "ignored" || activeCode.current !== code) return;
+        if (result === "wrong" && !await send({ action: "message", body: chat })) return;
+        setGuessFeedback({ code, roundId, result });
+      } else if (!await send({ action: "message", body: chat, mark })) return;
       setChat("");
       setMark(false);
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
   function sendPlayback(input: Record<string, unknown>, code: string) {
@@ -682,6 +702,14 @@ export default function Page() {
   }
 
   const showBoard = Boolean(room && boardRoom === room.code);
+  const guessResult = drawing.active && guessFeedback && guessFeedback.code === room?.code && guessFeedback.roundId === drawing.roundId
+    ? guessFeedback.result : null;
+  const drawingToggle = room && <button type="button" className={cinema.active ? "button secondary" : "icon-btn"}
+    aria-label="Trait commun" aria-pressed={drawing.active} disabled={drawing.busy}
+    title={drawing.active ? "Arrêter Trait commun" : "Lancer Trait commun"} data-deposit-control
+    onClick={() => { setGuessFeedback(null); void drawing.toggle(); }}>
+    <Gamepad2 size={17} aria-hidden="true"/>{cinema.active && <span>Trait commun</span>}
+  </button>;
 
   function toggleCinema() {
     setCinemaControls(true);
@@ -736,6 +764,7 @@ export default function Page() {
           {room && <button type="button" ref={setBoardAnchor} className="button secondary" aria-label="Ouvrir les outils du calque"
             title="Outils du calque" aria-expanded={showBoard} data-deposit-control
             onClick={() => setBoardRoom(showBoard ? null : room.code)}><PenLine size={17}/> <span>Calque</span></button>}
+          {drawingToggle}
           <button type="button" className="button secondary" aria-expanded={cinemaAdd} aria-controls="cinema-add"
             title="Afficher les outils d’ajout de vidéos" onClick={() => setCinemaAdd(!cinemaAdd)}><Plus size={17}/> <span>Ajouter</span></button>
           <button type="button" className="button secondary" aria-label="Masquer l’interface" title="Masquer l’interface"
@@ -944,6 +973,7 @@ export default function Page() {
                 {room && !cinema.active && <button type="button" ref={setBoardAnchor} className="icon-btn open-room-board"
                   title="Outils du calque" aria-label="Ouvrir les outils du calque" aria-expanded={showBoard} data-deposit-control
                   onClick={() => setBoardRoom(showBoard ? null : room.code)}><PenLine size={17}/></button>}
+                {!cinema.active && drawingToggle}
                 <a className="icon-btn" href="/extension-projection-commune.zip" download
                   title="Télécharger l’extension La commune" aria-label="Télécharger l’extension La commune"><Puzzle size={17}/></a>
                 <button type="button" className="icon-btn" title="Ajouter une vidéo" aria-label="Ajouter une vidéo"
@@ -994,9 +1024,15 @@ export default function Page() {
                   </div>)}
                 </div> : <div className="panel-empty"><div className="empty-icon"><MessageCircle size={25}/></div><b>Aucun message pour le moment</b></div>}
                 {room ? <form className="message-form" onSubmit={sendMessage}>
+                  {guessResult && <p className="drawing-guess-feedback" data-result={guessResult} role="status">
+                    {guessResult === "correct" ? "Mot trouvé !" : guessResult === "close" ? "Tu chauffes !" : "Essaie encore."}
+                  </p>}
                   <div>
-                    <input aria-label="Message" value={chat} onChange={(event) => setChat(event.target.value)} placeholder="Écris un message…" maxLength={400} required/>
-                    {current && !twitchLive && <button type="button" className="icon-btn mark-button" aria-pressed={mark} title="Joindre la position de la vidéo" aria-label="Joindre la position de la vidéo" onClick={() => setMark(!mark)}><Clock3 size={17}/></button>}
+                    <input aria-label={drawing.canGuess ? "Proposer un mot" : "Message"} value={chat} onChange={(event) => {
+                      setChat(event.target.value);
+                      setGuessFeedback(null);
+                    }} placeholder={drawing.canGuess ? "Propose un mot…" : "Écris un message…"} maxLength={400} required/>
+                    {current && !twitchLive && !drawing.canGuess && <button type="button" className="icon-btn mark-button" aria-pressed={mark} title="Joindre la position de la vidéo" aria-label="Joindre la position de la vidéo" onClick={() => setMark(!mark)}><Clock3 size={17}/></button>}
                     <button type="submit" className="button primary" disabled={sending || !chat.trim()} title="Envoyer" aria-label="Envoyer"><Send size={17}/></button>
                   </div>
                 </form> : <button className="button secondary panel-call" onClick={() => openDialog("create")}><Plus size={18}/> Créer un salon</button>}
@@ -1012,6 +1048,7 @@ export default function Page() {
         onQuickImageChange={setQuickImage}
         onOpen={() => setBoardRoom(room.code)}
         onClose={() => setBoardRoom(null)}/>}
+      {room && <RoomDrawingGame game={drawing} stageRef={stageSlot}/>}
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 
       <dialog ref={modal} aria-labelledby="dialog-heading"

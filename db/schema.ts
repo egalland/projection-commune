@@ -21,6 +21,7 @@ export const members = sqliteTable("members", {
   directId: text("direct_id"),
   name: text().notNull(),
   seenAt: integer("seen_at").notNull(),
+  drawingSeenAt: integer("drawing_seen_at"),
   cursorX: integer("cursor_x"),
   cursorY: integer("cursor_y"),
   cursorAt: integer("cursor_at"),
@@ -110,3 +111,9 @@ export const boardVideoViews = sqliteTable("room_board_video_views", {
 }, (table) => [
   primaryKey({ columns: [table.assetId, table.token] }),
 ]);
+
+export const drawingGames = sqliteTable("room_drawing_games", {
+  code: text().primaryKey().references(() => rooms.code, { onDelete: "cascade" }),
+  revision: integer().notNull(),
+  state: text(),
+});
