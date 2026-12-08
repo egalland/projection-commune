@@ -17,7 +17,7 @@ import { companionPost, companionRequest } from "./direct-connection";
 import { directPath, type DirectFile } from "@/lib/direct-media";
 import { filmType, maxFilmSize } from "@/lib/film-format";
 import { RoomEffectButton, RoomSignalSettings, RoomSurface, RoomVideoEffectTarget, RoomYoutubePointerSurface } from "./room-surface";
-import { RoomBoard, type BoardQuickVideo } from "./room-board";
+import { RoomBoard, type BoardQuickImage, type BoardQuickVideo } from "./room-board";
 import { CinemaPanel, useCinema, useCinemaDock } from "./cinema";
 import type { ActiveRoom } from "@/lib/room-signals";
 import type { YoutubeChapter } from "@/lib/youtube-chapters";
@@ -99,6 +99,7 @@ export default function Page() {
   const [boardRoom, setBoardRoom] = useState<string | null>(null);
   const [boardAnchor, setBoardAnchor] = useState<HTMLButtonElement | null>(null);
   const [quickVideo, setQuickVideo] = useState<BoardQuickVideo | null>(null);
+  const [quickImage, setQuickImage] = useState<BoardQuickImage | null>(null);
   const [cinemaAdd, setCinemaAdd] = useState(false);
   const [cinemaControls, setCinemaControls] = useState(true);
   const { dock, awake: dockAwake } = useCinemaDock(cinema.surface, cinema.active, cinema.active && !cinemaControls);
@@ -691,6 +692,7 @@ export default function Page() {
   return (
     <RoomSurface key={room?.code || "home"} code={room?.code} modalOpen={Boolean(dialog)} getToken={getToken} onError={setNotice}
       quickVideo={quickVideo && quickVideo.code === room?.code ? quickVideo : null}
+      quickImage={quickImage && quickImage.code === room?.code ? quickImage : null}
       surfaceRef={cinema.surface} cinema={cinema.active && !twitch} cinemaControls={cinemaControls}>
       <header className="topbar" data-signal-zone="header">
         <div className="nav shell">
@@ -1007,6 +1009,7 @@ export default function Page() {
       {room && <RoomBoard key={room.code} code={room.code} getToken={getToken}
         anchor={boardAnchor} open={showBoard && (!cinema.active || cinemaControls) && !dialog}
         onQuickVideoChange={setQuickVideo}
+        onQuickImageChange={setQuickImage}
         onOpen={() => setBoardRoom(room.code)}
         onClose={() => setBoardRoom(null)}/>}
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}

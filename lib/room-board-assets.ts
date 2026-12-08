@@ -5,7 +5,8 @@ import { getDb } from "@/db";
 import { boardAssets, boardItems, boardVideoViews, members, rooms } from "@/db/schema";
 import { filmLifetime, filmPartSize } from "./film-format";
 import {
-  boardAssetId, boardAssetType, boardGifBytes, boardMediaPath, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
+  boardAssetId, boardAssetType, boardGifBytes, boardImageLifetimeMaxSeconds, boardMediaPath,
+  boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
   readBoardAspect, readBoardBox, type BoardImage, type BoardVideo,
 } from "./room-board";
 import { presenceWindow } from "./room-signals";
@@ -19,16 +20,48 @@ const maxPending = 3;
 const noCache = { "Cache-Control": "private, no-store" };
 const dialect = new SQLiteSyncDialect();
 const loopingVideo = sql`json_type(${boardItems.data}, '$.loop') IS 'true'`;
+export const boardItemExpiresAt = sql<number | null>`json_extract(${boardItems.data}, '$.expiresAt')`;
 let nextCleanup = 0;
+
+export function boardImageUnexpired(now: number) {
+  return sql`coalesce(${boardItemExpiresAt} > ${now}, 1)`;
+}
+
+export function readBoardCaption(value: unknown) {
+  if (value !== undefined && (typeof value !== "string" || value.length > boardVideoCaptionMaxLength)) {
+    throw new RequestError(400, `La légende doit faire au maximum ${boardVideoCaptionMaxLength} caractères.`);
+  }
+  return value?.trim();
+}
+
+export function readBoardImageLifetime(value: unknown) {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > boardImageLifetimeMaxSeconds) {
+    throw new RequestError(400, `La durée d’affichage doit être comprise entre 1 et ${boardImageLifetimeMaxSeconds} secondes.`);
+  }
+  return value;
+}
+
+function readBoardAngle(value: unknown) {
+  if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value) || value < -180 || value > 180)) {
+    throw new RequestError(400, "Rotation du média invalide.");
+  }
+  return value;
+}
+
+function readBoardTilts(input: Record<string, unknown>) {
+  return { tiltX: readBoardAngle(input.tiltX), tiltY: readBoardAngle(input.tiltY) };
+}
+
+export function readBoardFrameAngles(input: Record<string, unknown>) {
+  return { angle: readBoardAngle(input.angle), ...readBoardTilts(input) };
+}
 
 function readVideoOptions(input: Record<string, unknown>) {
   const { muted, loop, caption } = input;
   if (muted !== undefined && typeof muted !== "boolean") throw new RequestError(400, "Réglage audio de la vidéo invalide.");
   if (loop !== undefined && typeof loop !== "boolean") throw new RequestError(400, "Réglage de lecture en boucle invalide.");
-  if (caption !== undefined && (typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength)) {
-    throw new RequestError(400, `La légende doit faire au maximum ${boardVideoCaptionMaxLength} caractères.`);
-  }
-  return { muted, loop, caption: caption?.trim() };
+  return { muted, loop, caption: readBoardCaption(caption) };
 }
 
 function bucket() {
@@ -157,23 +190,29 @@ export async function finishBoardVideoView(code: string, id: string, token: stri
   await db.$client.batch([record, ...queries]);
 }
 
-export async function updateBoardVideoOptions(code: string, id: string, generation: number, input: Record<string, unknown>) {
-  const { muted, loop, caption } = readVideoOptions(input);
-  if (muted === undefined && loop === undefined && caption === undefined) {
-    throw new RequestError(400, "Choisis au moins un réglage à modifier.");
-  }
-  const patch = {
+export async function updateBoardMediaOptions(code: string, id: string, generation: number, kind: "image" | "video",
+  input: Record<string, unknown>) {
+  const image = kind === "image";
+  const { muted, loop, caption } = image
+    ? { muted: undefined, loop: undefined, caption: readBoardCaption(input.caption) }
+    : readVideoOptions(input);
+  const lifetime = image ? readBoardImageLifetime(input.lifetime) : undefined;
+  const now = Date.now();
+  const patch = JSON.stringify({
     ...(muted === undefined ? {} : { muted: muted || null }),
     ...(loop === undefined ? {} : { loop: loop || null }),
     ...(caption === undefined ? {} : { caption: caption || null }),
-  };
+    ...(lifetime === undefined ? {} : { lifetime, expiresAt: lifetime === null ? null : now + lifetime * 1000 }),
+    ...readBoardTilts(input),
+  });
+  if (patch === "{}") throw new RequestError(400, "Choisis au moins un réglage à modifier.");
   const db = getDb();
-  const now = Date.now();
   const roomScope = and(eq(rooms.code, code), eq(rooms.boardGeneration, generation));
   const nextRevision = sql<number>`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
-  const assetScope = and(eq(boardAssets.code, code), eq(boardAssets.id, id), eq(boardAssets.status, "ready"), gt(boardAssets.expiresAt, now));
-  const itemScope = and(eq(boardItems.code, code), eq(boardItems.id, id), eq(boardItems.kind, "video"));
-  const mergedData = sql`json_patch(${boardItems.data}, ${JSON.stringify(patch)})`;
+  const assetScope = and(eq(boardAssets.code, code), eq(boardAssets.id, id), eq(boardAssets.status, "ready"),
+    image ? or(isNull(boardAssets.expiresAt), gt(boardAssets.expiresAt, now)) : gt(boardAssets.expiresAt, now));
+  const itemScope = and(eq(boardItems.code, code), eq(boardItems.id, id), eq(boardItems.kind, kind));
+  const mergedData = sql`json_patch(${boardItems.data}, ${patch})`;
   const changedLoop = loop ? not(loopingVideo) : loopingVideo;
   const milliseconds = sql`(json_extract(${boardItems.data}, '$.duration') * 1000)`;
   const wholeMilliseconds = sql`CAST(${milliseconds} AS INTEGER)`;
@@ -184,26 +223,28 @@ export async function updateBoardVideoOptions(code: string, id: string, generati
   // The new item revision is visible to the remaining statements in this transaction.
   const changedItem = and(itemScope, eq(boardItems.revision, nextRevision));
   const changedPlayback = and(changedItem, sql`json_extract(${boardItems.data}, '$.playbackEpoch') = ${nextRevision}`);
-  const newExpiry = sql<number>`(SELECT json_extract(${boardItems.data}, '$.expiresAt') FROM ${boardItems} WHERE ${changedPlayback})`;
+  const changedExpiry = image && lifetime !== undefined ? changedItem : changedPlayback;
+  const newExpiry = sql<number | null>`(SELECT ${boardItemExpiresAt} FROM ${boardItems} WHERE ${changedExpiry})`;
+  const assetExists = sql`EXISTS (SELECT 1 FROM ${boardAssets} WHERE ${assetScope})`;
   const [updated, , , clocks] = await db.batch([
     db.update(boardItems).set({ data, revision: nextRevision }).where(and(itemScope,
-      sql`json_extract(${boardItems.data}, '$.expiresAt') > ${now}`,
+      image ? boardImageUnexpired(now) : gt(boardItemExpiresAt, now),
       sql`EXISTS (SELECT 1 FROM ${rooms} WHERE ${roomScope})`,
-      sql`EXISTS (SELECT 1 FROM ${boardAssets} WHERE ${assetScope})`))
+      image ? sql`(${boardItems.image} IS NOT NULL OR ${assetExists})` : assetExists))
       .returning({ data: boardItems.data, at: boardItems.createdAt }),
-    db.update(boardAssets).set({ expiresAt: newExpiry }).where(and(assetScope, sql`${newExpiry} IS NOT NULL`)),
+    db.update(boardAssets).set({ expiresAt: newExpiry }).where(and(assetScope, sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${changedExpiry})`)),
     db.delete(boardVideoViews).where(and(eq(boardVideoViews.assetId, id), sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${changedPlayback})`)),
     db.update(rooms).set({ boardRevision: nextRevision, activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` })
       .where(and(roomScope, sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${changedItem})`))
       .returning({ generation: rooms.boardGeneration, revision: rooms.boardRevision }),
   ]);
   if (updated[0] && clocks[0]) {
-    return { item: { ...JSON.parse(updated[0].data), at: updated[0].at } as BoardVideo & { at: number }, ...clocks[0] };
+    return { item: { ...JSON.parse(updated[0].data), at: updated[0].at } as BoardMedia, ...clocks[0] };
   }
   const current = await db.select({ generation: rooms.boardGeneration }).from(rooms).where(eq(rooms.code, code)).get();
   if (current?.generation !== generation) throw new RequestError(409, "Le calque a été remis à zéro.");
-  await getAsset(code, id);
-  throw new RequestError(404, "Cette vidéo n’est plus sur le calque.");
+  if (!image) await getAsset(code, id);
+  throw new RequestError(404, "Ce média n’est plus sur le calque.");
 }
 
 export async function startBoardAsset(code: string, token: string, input: Record<string, unknown>) {
@@ -266,17 +307,17 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   }
   const aspect = readBoardAspect(input.aspect);
   if (input.aspect !== undefined && aspect === null) throw new RequestError(400, "Proportions du média invalides.");
-  const angle = input.angle;
-  if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
-    throw new RequestError(400, "Rotation du média invalide.");
-  }
-  const { muted, loop, caption } = readVideoOptions(input);
+  const angles = readBoardFrameAngles(input);
+  const isGif = asset.mime === "image/gif";
+  const { muted, loop, caption } = isGif
+    ? { muted: undefined, loop: undefined, caption: readBoardCaption(input.caption) }
+    : readVideoOptions(input);
+  const lifetime = isGif ? readBoardImageLifetime(input.lifetime) : undefined;
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
     throw new RequestError(400, "La liste des segments transférés est invalide.");
   }
-  const isGif = asset.mime === "image/gif";
   const duration = input.duration;
   if (!isGif && (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || duration > boardVideoMaxSeconds)) {
     throw new RequestError(400, "Durée de vidéo invalide.");
@@ -292,11 +333,12 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (object.size !== asset.size) throw new RequestError(409, "Le fichier transféré est incomplet.");
 
   const now = Date.now();
-  const expiry = isGif ? null : now + (loop ? filmLifetime : Math.ceil((duration as number) * 1000) + videoGrace);
-  const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...(angle === undefined ? {} : { angle }) };
-  const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
-    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry,
-      ...(muted ? { muted } : {}), ...(loop ? { loop } : {}), ...(caption ? { caption } : {}) };
+  const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...angles, ...(caption ? { caption } : {}) };
+  const item: BoardImage | BoardVideo = isGif
+    ? { ...visual, kind: "image", mime: "image/gif", ...(lifetime == null ? {} : { lifetime, expiresAt: now + lifetime * 1000 }) }
+    : { ...visual, kind: "video", duration: duration as number,
+      expiresAt: now + (loop ? filmLifetime : Math.ceil((duration as number) * 1000) + videoGrace),
+      ...(muted ? { muted } : {}), ...(loop ? { loop } : {}) };
   const expectedData = JSON.stringify(item);
   const db = getDb();
   const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;
@@ -304,7 +346,8 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const attached = `EXISTS (SELECT 1 FROM room_board_items WHERE ${matchingItem})`;
   const currentGeneration = `(SELECT board_generation FROM rooms WHERE code = ?) = ?`;
   const imageCapacity = dialect.sqlToQuery(isGif ? sql`
-    AND (SELECT COUNT(*) FROM ${boardItems} WHERE ${boardItems.code} = ${code} AND ${boardItems.kind} = 'image') < 20
+    AND (SELECT COUNT(*) FROM ${boardItems} WHERE ${boardItems.code} = ${code} AND ${boardItems.kind} = 'image'
+      AND ${boardImageUnexpired(now)}) < 20
   ` : sql``);
   const [inserted, roomUpdate, ready] = await db.$client.batch([
     db.$client.prepare(`
@@ -321,7 +364,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
     db.$client.prepare(`
       UPDATE room_board_assets SET "status" = 'ready', "expires_at" = ?
       WHERE ${pending} AND ${currentGeneration} AND ${attached}
-    `).bind(expiry, id, code, now, code, generation, code, id, now, expectedData),
+    `).bind(item.expiresAt ?? null, id, code, now, code, generation, code, id, now, expectedData),
   ]);
   if (inserted.meta.changes && roomUpdate.meta.changes && ready.meta.changes) return { ...item, at: now };
   const updated = await db.select().from(boardAssets).where(eq(boardAssets.id, id)).get();

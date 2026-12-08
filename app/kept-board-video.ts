@@ -1,25 +1,36 @@
 import { filmType } from "@/lib/film-format";
 import {
-  boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds, readBoardAspect, readBoardBox,
+  boardGifBytes, boardImageLifetimeMaxSeconds, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds, readBoardAspect, readBoardBox,
   type BoardBox,
 } from "@/lib/room-board";
 
-export type PreparedBoardVideo = {
+type PreparedBoardFrame = {
   file: File;
   box: BoardBox;
   aspect: number;
   angle?: number;
-  duration: number;
-  muted: boolean;
-  loop: boolean;
+  tiltX?: number;
+  tiltY?: number;
   caption: string;
 };
 
-type VideoSettings = Omit<PreparedBoardVideo, "file">;
-type KeptVideoRecord = VideoSettings & { blob: Blob; name: string; lastModified: number };
+export type PreparedBoardVideo = PreparedBoardFrame & {
+  duration: number;
+  muted: boolean;
+  loop: boolean;
+};
+
+export type PreparedBoardImage = PreparedBoardFrame & { lifetime?: number };
+
+type KeptFile = { blob: Blob; name: string; lastModified: number };
+type KeptFrame = KeptFile & Omit<PreparedBoardFrame, "file">;
+type KeptVideoRecord = KeptFile & Omit<PreparedBoardVideo, "file">;
+type KeptImageRecord = KeptFile & Omit<PreparedBoardImage, "file">;
 
 const databaseName = "projection-board-quick-video";
 const storeName = "videos-by-room";
+const stillSourceBytes = 25 * 1024 * 1024;
+const stillSourceType = /^image\/(png|jpeg|webp|avif)$/;
 const roomOperations = new Map<string, Promise<void>>();
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -73,25 +84,48 @@ function inRoomOrder<T>(code: string, operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function readRecord(value: unknown): KeptVideoRecord | null {
-  if (!value || typeof value !== "object") return null;
-  const { blob, name, lastModified, box: rawBox, aspect: rawAspect, angle, duration, muted, loop, caption } =
-    value as Partial<KeptVideoRecord>;
-  const box = readBoardBox(rawBox);
-  const aspect = readBoardAspect(rawAspect);
-  if (!(blob instanceof Blob) || blob.size < 12 || blob.size > boardVideoBytes
-    || typeof name !== "string" || !filmType(name) || typeof lastModified !== "number" || !Number.isSafeInteger(lastModified)
-    || !box || aspect === null
-    || (angle !== undefined && (!Number.isInteger(angle) || angle < -180 || angle > 180))
-    || typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || duration > boardVideoMaxSeconds
-    || typeof muted !== "boolean" || typeof loop !== "boolean"
-    || typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength) return null;
-  return { blob, name, lastModified, box, aspect, angle, duration, muted, loop, caption };
+function validAngle(value: number | undefined): boolean {
+  return value === undefined || (Number.isInteger(value) && value >= -180 && value <= 180);
 }
 
-export function loadKeptBoardVideo(code: string): Promise<PreparedBoardVideo | null> {
+function readFrame(value: unknown): KeptFrame | null {
+  if (!value || typeof value !== "object") return null;
+  const { blob, name, lastModified, box: rawBox, aspect: rawAspect, angle, tiltX, tiltY, caption } =
+    value as Partial<KeptFrame>;
+  const box = readBoardBox(rawBox);
+  const aspect = readBoardAspect(rawAspect);
+  if (!(blob instanceof Blob) || !blob.size || typeof name !== "string" || !name
+    || typeof lastModified !== "number" || !Number.isSafeInteger(lastModified) || !box || aspect === null
+    || !validAngle(angle) || !validAngle(tiltX) || !validAngle(tiltY)
+    || typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength) return null;
+  return { blob, name, lastModified, box, aspect, angle, tiltX, tiltY, caption };
+}
+
+function readVideoRecord(value: unknown): KeptVideoRecord | null {
+  const frame = readFrame(value);
+  if (!frame) return null;
+  const { duration, muted, loop } = value as Partial<KeptVideoRecord>;
+  if (frame.blob.size < 12 || frame.blob.size > boardVideoBytes || !filmType(frame.name)
+    || typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0 || duration > boardVideoMaxSeconds
+    || typeof muted !== "boolean" || typeof loop !== "boolean") return null;
+  return { ...frame, duration, muted, loop };
+}
+
+function readImageRecord(value: unknown): KeptImageRecord | null {
+  const frame = readFrame(value);
+  if (!frame) return null;
+  const { blob, name } = frame;
+  const gif = blob.type === "image/gif" || /\.gif$/i.test(name);
+  if (gif ? blob.size < 12 || blob.size > boardGifBytes
+    : !stillSourceType.test(blob.type) || blob.size > stillSourceBytes) return null;
+  const { lifetime } = value as Partial<KeptImageRecord>;
+  if (lifetime !== undefined && (!Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > boardImageLifetimeMaxSeconds)) return null;
+  return { ...frame, lifetime };
+}
+
+function loadRecord<T extends KeptFrame>(code: string, key: string, read: (value: unknown) => T | null) {
   return inRoomOrder(code, async () => {
-    const record = readRecord(await transact("readonly", (store) => store.get(code)));
+    const record = read(await transact("readonly", (store) => store.get(key)));
     if (!record) return null;
     const { blob, name, lastModified, ...settings } = record;
     const file = blob instanceof File && blob.name === name && blob.lastModified === lastModified
@@ -100,15 +134,48 @@ export function loadKeptBoardVideo(code: string): Promise<PreparedBoardVideo | n
   });
 }
 
-export function saveKeptBoardVideo(code: string, value: PreparedBoardVideo): Promise<void> {
+function saveRecord(
+  code: string,
+  key: string,
+  value: PreparedBoardFrame,
+  read: (value: unknown) => KeptFrame | null,
+): Promise<void> {
   const { file, ...settings } = value;
-  const record = readRecord({ ...settings, blob: file, name: file.name, lastModified: file.lastModified });
-  if (!record) return Promise.reject(new Error("Vidéo préparée invalide."));
+  const record = file instanceof File
+    ? read({ ...settings, blob: file, name: file.name, lastModified: file.lastModified }) : null;
+  if (!record) return Promise.reject(new Error("Média préparé invalide."));
   return inRoomOrder(code, async () => {
-    await transact("readwrite", (store) => store.put(record, code));
+    await transact("readwrite", (store) => store.put(record, key));
   });
 }
 
+function removeRecord(code: string, key: string): Promise<void> {
+  return inRoomOrder(code, () => transact("readwrite", (store) => store.delete(key)));
+}
+
+// Keep the original video keys readable by older versions of the site.
+function imageKey(code: string) { return `image:${code}`; }
+
+export function loadKeptBoardVideo(code: string): Promise<PreparedBoardVideo | null> {
+  return loadRecord(code, code, readVideoRecord);
+}
+
+export function saveKeptBoardVideo(code: string, value: PreparedBoardVideo): Promise<void> {
+  return saveRecord(code, code, value, readVideoRecord);
+}
+
 export function removeKeptBoardVideo(code: string): Promise<void> {
-  return inRoomOrder(code, () => transact("readwrite", (store) => store.delete(code)));
+  return removeRecord(code, code);
+}
+
+export function loadKeptBoardImage(code: string): Promise<PreparedBoardImage | null> {
+  return loadRecord(code, imageKey(code), readImageRecord);
+}
+
+export function saveKeptBoardImage(code: string, value: PreparedBoardImage): Promise<void> {
+  return saveRecord(code, imageKey(code), value, readImageRecord);
+}
+
+export function removeKeptBoardImage(code: string): Promise<void> {
+  return removeRecord(code, imageKey(code));
 }

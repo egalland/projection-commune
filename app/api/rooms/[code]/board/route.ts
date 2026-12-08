@@ -3,7 +3,9 @@ import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
 import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardAspect, readBoardBox, type BoardItem } from "@/lib/room-board";
-import { updateBoardVideoOptions } from "@/lib/room-board-assets";
+import {
+  boardImageUnexpired, boardItemExpiresAt, readBoardCaption, readBoardFrameAngles, readBoardImageLifetime, updateBoardMediaOptions,
+} from "@/lib/room-board-assets";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
@@ -25,11 +27,12 @@ function unpack(row: { data: string; at: number }): BoardItem {
   return { ...JSON.parse(row.data), at: row.at } as BoardItem;
 }
 
-async function authorise(request: Request, code: string) {
+async function authorise(request: Request, code: string, expiredImages?: SQL) {
   const token = sessionToken(request);
   if (!/^[a-f0-9]{12}$/.test(code)) throw new RequestError(404, "Ce salon est introuvable.");
   const db = getDb();
-  const version = await db.select(versionFields).from(members)
+  const hasExpiredImages = expiredImages ? sql<number>`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${expiredImages})` : sql<number>`0`;
+  const version = await db.select({ ...versionFields, hasExpiredImages }).from(members)
     .innerJoin(rooms, eq(members.code, rooms.code))
     .where(and(eq(members.code, code), eq(members.token, token), gt(members.seenAt, Date.now() - presenceWindow))).get();
   if (!version) throw new RequestError(403, "Rejoins le salon pour ouvrir le calque.");
@@ -49,26 +52,36 @@ function readImage(value: unknown): string {
 export async function GET(request: Request, { params }: Context) {
   try {
     const { code } = await params;
-    const { db, version } = await authorise(request, code);
     const query = new URL(request.url).searchParams;
     const imageId = query.get("image");
+    const now = Date.now();
+    const expiredImages = sql`${boardItems.code} = ${code} AND ${boardItems.kind} = 'image' AND ${boardItemExpiresAt} <= ${now}`;
+    const { db, version } = await authorise(request, code, imageId === null ? expiredImages : undefined);
     if (imageId !== null) {
       if (!boardAssetId.test(imageId)) throw new RequestError(404, "Image introuvable.");
       const row = await db.select({ image: boardItems.image }).from(boardItems)
-        .where(and(eq(boardItems.code, code), eq(boardItems.id, imageId))).get();
+        .where(and(eq(boardItems.code, code), eq(boardItems.id, imageId), boardImageUnexpired(now))).get();
       if (!row?.image) throw new RequestError(404, "Image introuvable.");
       return new Response(Uint8Array.from(atob(row.image), (char) => char.charCodeAt(0)), {
         headers: { ...headers, "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" },
       });
     }
+    if (version.hasExpiredImages) {
+      await db.batch([
+        db.update(rooms).set({ boardRevision: sql`${rooms.boardRevision} + 1`, boardFullRevision: sql`${rooms.boardRevision} + 1` })
+          .where(and(eq(rooms.code, code), sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${expiredImages})`)),
+        db.delete(boardItems).where(expiredImages),
+      ]);
+    }
     const live = query.has("live");
     const cursor = query.get("since");
     const numeric = cursor !== null && /^\d+$/.test(cursor) ? Number(cursor) : -1;
     const since = live && Number.isSafeInteger(numeric) && numeric <= version.revision ? numeric : -1;
-    if (live && since === version.revision) return new Response(null, { status: 204, headers });
+    if (live && since === version.revision && !version.hasExpiredImages) return new Response(null, { status: 204, headers });
     const [clocks, rows] = await db.batch([
       db.select(versionFields).from(rooms).where(eq(rooms.code, code)),
       db.select(boardFields).from(boardItems).where(and(eq(boardItems.code, code), sql`${boardItems.kind} != 'undone'`,
+        sql`(${boardItems.kind} != 'image' OR ${boardImageUnexpired(now)})`,
         sql`(${boardItems.revision} > ${since} OR EXISTS (
           SELECT 1 FROM ${rooms} WHERE ${rooms.code} = ${code} AND ${rooms.boardFullRevision} > ${since}
         ))`)).orderBy(asc(boardItems.createdAt), asc(boardItems.id)),
@@ -129,8 +142,8 @@ export async function POST(request: Request, { params }: Context) {
       return Response.json(undone, { headers: { ...headers, "X-Board-Revision": String(clock.revision) } });
     }
     if (typeof id !== "string" || !boardAssetId.test(id)) throw new RequestError(400, "Objet du calque invalide.");
-    if (action === "video-options") {
-      const updated = await updateBoardVideoOptions(code, id, generation, input);
+    if (action === "video-options" || action === "image-options") {
+      const updated = await updateBoardMediaOptions(code, id, generation, action === "image-options" ? "image" : "video", input);
       return Response.json(updated.item, { headers: { ...headers, "X-Board-Generation": String(updated.generation),
         "X-Board-Revision": String(updated.revision) } });
     }
@@ -143,15 +156,10 @@ export async function POST(request: Request, { params }: Context) {
       const box = readBoardBox(input.box);
       const aspect = readBoardAspect(input.aspect);
       if (!box || (input.aspect !== undefined && aspect === null)) throw new RequestError(400, "Dimensions du média invalides.");
-      const angle = input.angle;
-      if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
-        throw new RequestError(400, "Rotation du média invalide.");
-      }
-      const withBox = sql`json_set(${boardItems.data}, '$.box', json(${JSON.stringify(box)}))`;
-      const withAngle = angle === undefined ? withBox : sql`json_set(${withBox}, '$.angle', ${angle})`;
-      const data = aspect === null ? withAngle : sql`json_set(${withAngle}, '$.aspect', ${aspect})`;
+      const frame = JSON.stringify({ box, ...(aspect === null ? {} : { aspect }), ...readBoardFrameAngles(input) });
+      const data = sql`json_patch(${boardItems.data}, ${frame})`;
       mutation = sql`UPDATE ${boardItems} SET "data" = ${data}, "revision" = ${nextRevision}
-        WHERE ${scope} AND ("kind" = 'image' OR ("kind" = 'video' AND json_extract("data", '$.expiresAt') > ${now}))
+        WHERE ${scope} AND (("kind" = 'image' AND ${boardImageUnexpired(now)}) OR ("kind" = 'video' AND ${boardItemExpiresAt} > ${now}))
         AND ${validGeneration}`;
     } else {
       let image: string | null = null;
@@ -161,8 +169,12 @@ export async function POST(request: Request, { params }: Context) {
         const box = readBoardBox(input.box);
         const aspect = readBoardAspect(input.aspect);
         if (!box || (input.aspect !== undefined && aspect === null)) throw new RequestError(400, "Dimensions de l’image invalides.");
+        const angles = readBoardFrameAngles(input);
+        const caption = readBoardCaption(input.caption);
+        const lifetime = readBoardImageLifetime(input.lifetime);
         image = readImage(input.image);
-        item = { id, kind: "image", box, ...(aspect === null ? {} : { aspect }) };
+        item = { id, kind: "image", box, ...(aspect === null ? {} : { aspect }), ...angles,
+          ...(caption ? { caption } : {}), ...(lifetime == null ? {} : { lifetime, expiresAt: now + lifetime * 1000 }) };
       } else if (action === "stroke" || action === "erase") {
         const { points, color, width, gesture } = input;
         if (!Array.isArray(points) || !points.length || points.length > boardMaxPoints
@@ -183,7 +195,7 @@ export async function POST(request: Request, { params }: Context) {
       } else throw new RequestError(400, "Action du calque inconnue.");
       const limit = item.kind === "image" ? 20 : 600;
       const underLimit = item.kind === "image"
-        ? sql`"kind" = 'image'`
+        ? sql`"kind" = 'image' AND ${boardImageUnexpired(now)}`
         : sql`"kind" IN ('stroke', 'erase')`;
       mutation = sql`INSERT INTO ${boardItems} ("code", "id", "kind", "created_at", "data", "image", "writer", "revision")
         SELECT ${code}, ${id}, ${item.kind}, ${now}, ${JSON.stringify(item)}, ${image}, ${token}, ${nextRevision}
@@ -200,7 +212,8 @@ export async function POST(request: Request, { params }: Context) {
       sql`UPDATE ${rooms} SET "board_revision" = ${rooms.boardRevision} + 1, "board_full_revision" = ${fullRevision},
         "active_at" = max(coalesce(${rooms.activeAt}, 0), ${now}) WHERE ${roomScope}
         RETURNING "board_generation" AS "generation", "board_revision" AS "revision"`,
-      sql`SELECT "data", "kind", "created_at" AS "at" FROM ${boardItems} WHERE ${scope}`,
+      sql`SELECT "data", "kind", "created_at" AS "at" FROM ${boardItems} WHERE ${scope}
+        ${action === "image" ? sql`AND ${boardImageUnexpired(now)}` : sql``}`,
     ]);
     const changed = clockResult.results as { generation: number; revision: number }[];
     const row = itemResult.results as { data: string; kind: string; at: number }[];

@@ -4,22 +4,26 @@ import { Eye, EyeOff, Eraser, FileVideo, ImagePlus, Move, Pencil, Pipette, Rotat
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { filmType } from "@/lib/film-format";
 import { fitBoardBox, resizeBoardBox, type BoardResizeAxis } from "@/lib/board-transform";
-import { boardColors, boardGifBytes, boardImageBytes, boardMaxPoints, boardMediaPath, boardScale, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
+import { boardColors, boardGifBytes, boardImageBytes, boardImageLifetimeMaxSeconds, boardMaxPoints, boardMediaPath, boardScale, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
   type BoardBox, type BoardImage, type BoardInk, type BoardItem, type BoardPoint, type BoardSnapshot, type BoardVideo } from "@/lib/room-board";
 import { mediaRequest, uploadBoardMedia } from "./file-upload";
 import { BoardVideoAudioControls, BoardVideoPlayer, useBoardVideoAudio } from "./board-video";
 import { BoardVideoCaption } from "./board-video-caption";
 import { pastedImageBox, useBoardImagePaste } from "./board-image-paste";
-import { loadKeptBoardVideo, removeKeptBoardVideo, saveKeptBoardVideo, type PreparedBoardVideo } from "./kept-board-video";
+import { loadKeptBoardImage, loadKeptBoardVideo, removeKeptBoardImage, removeKeptBoardVideo, saveKeptBoardImage, saveKeptBoardVideo,
+  type PreparedBoardImage, type PreparedBoardVideo } from "./kept-board-video";
 
 type Mode = "view" | "draw" | "image" | "erase";
 type Visual = BoardImage | BoardVideo;
 type VideoDraft = PreparedBoardVideo & { kind: "video-draft"; id: string; src: string };
-type VideoOptions = Pick<PreparedBoardVideo, "muted" | "loop" | "caption">;
-type VideoEdit = { id: string; patch: Partial<VideoOptions> };
-type KeptStorageIssue = "load" | "save" | "remove";
-export type BoardQuickVideo = { code: string; label: string; muted: boolean; sendAt(clientX: number, clientY: number): void };
-type Transformable = Visual | VideoDraft;
+type ImageDraft = PreparedBoardImage & { kind: "image-draft"; id: string; src: string; lifetimeText: string; data?: string };
+type MediaDraft = VideoDraft | ImageDraft;
+type MediaOptions = { muted: boolean; loop: boolean; caption: string; tiltX: number; tiltY: number; lifetime: string };
+type MediaEdit = { id: string; patch: Partial<MediaOptions> };
+type KeptStorageStatus = "load" | "saving" | "saved" | "save" | "remove" | null;
+export type BoardQuickImage = { code: string; label: string; sendAt(clientX: number, clientY: number): void };
+export type BoardQuickVideo = BoardQuickImage & { muted: boolean };
+type Transformable = Visual | MediaDraft;
 type ImageAction = "move" | BoardResizeAxis | "rotate";
 type Gesture = { pointer: number; generation: number } & (
   { ink: BoardInk; group: string } |
@@ -37,25 +41,93 @@ function mergeItems(previous: BoardItem[], incoming: BoardItem[]) {
 }
 
 const visibilityKey = "projection-board-visible";
-const keptStorageMessage: Record<KeptStorageIssue, string> = {
-  load: "La vidéo enregistrée ne peut pas être retrouvée dans ce navigateur.",
-  save: "Vidéo gardée dans cet onglet seulement. L’enregistrement dans le navigateur a échoué.",
-  remove: "La vidéo a été retirée de cet onglet. Réessaie d’effacer sa copie enregistrée.",
-};
+const videoStorage = { load: loadKeptBoardVideo, save: saveKeptBoardVideo, remove: removeKeptBoardVideo, name: "Vidéo", article: "La vidéo" };
+const imageStorage = { load: loadKeptBoardImage, save: saveKeptBoardImage, remove: removeKeptBoardImage, name: "Image", article: "L’image" };
+
+function useKeptMedia<T>(code: string, storage: { load(code: string): Promise<T | null>; save(code: string, value: T): Promise<void>;
+  remove(code: string): Promise<void>; name: string; article: string }) {
+  const [media, setMedia] = useState<T | null>(null);
+  const [status, setStatus] = useState<KeptStorageStatus>(null);
+  const version = useRef(0);
+  const stored = useRef<boolean | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    const request = version.current;
+    void storage.load(code).then((value) => {
+      if (!active) return;
+      stored.current = Boolean(value);
+      if (request === version.current) setMedia(value);
+    }, () => {
+      if (active && request === version.current) setStatus("load");
+    });
+    return () => { active = false; mounted.current = false; };
+  }, [code, storage]);
+
+  function keep(value: T) {
+    if (status === "saving") return;
+    const request = ++version.current;
+    setMedia(value);
+    setStatus("saving");
+    void storage.save(code, value).then(() => {
+      if (!mounted.current) return;
+      stored.current = true;
+      if (request === version.current) setStatus("saved");
+    }, () => {
+      if (mounted.current && request === version.current) setStatus("save");
+    });
+  }
+
+  function forget() {
+    const request = ++version.current;
+    setMedia(null);
+    setStatus(null);
+    void storage.remove(code).then(() => {
+      if (mounted.current) stored.current = false;
+    }, () => {
+      if (mounted.current && request === version.current && stored.current !== false) setStatus("remove");
+    });
+  }
+
+  const { name, article } = storage;
+  const feedback = status && {
+    load: `${article} enregistrée ne peut pas être retrouvée dans ce navigateur.`,
+    saving: "Enregistrement dans ce navigateur…",
+    saved: `${name} gardée dans ce navigateur`,
+    save: `${name} gardée dans cet onglet seulement. L’enregistrement dans le navigateur a échoué.`,
+    remove: `${article} a été retirée de cet onglet. Réessaie d’effacer sa copie enregistrée.`,
+  }[status];
+  return { media, keep, forget, feedback, status, issue: status === "load" || status === "save" || status === "remove" };
+}
 
 function placed(box: BoardBox, dx: number, dy: number): BoardBox {
   return { ...box, x: clamp(box.x + dx, 0, boardScale - box.w), y: clamp(box.y + dy, 0, boardScale - box.h) };
 }
 
 const isVisual = (item: BoardItem): item is Visual => item.kind === "image" || item.kind === "video";
-const gifFile = (file: File) => /\.gif$/i.test(file.name);
+const isMediaDraft = (item: Transformable): item is MediaDraft => item.kind === "image-draft" || item.kind === "video-draft";
+const isVideo = (item: Transformable): item is BoardVideo | VideoDraft => item.kind === "video" || item.kind === "video-draft";
+const gifFile = (file: File) => /\.gif$/i.test(file.name) || file.type === "image/gif";
 
-function videoPlacement({ box, aspect, angle, duration, muted, loop, caption }: PreparedBoardVideo) {
-  return { box, aspect, angle, duration, muted, loop, caption };
+function videoPlacement({ box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption }: PreparedBoardVideo) {
+  return { box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption };
 }
 
-function videoOptions(video: BoardVideo): VideoOptions {
-  return { muted: video.muted === true, loop: video.loop === true, caption: video.caption ?? "" };
+function imagePlacement({ box, aspect, angle, tiltX, tiltY, caption, lifetime }: PreparedBoardImage) {
+  return { box, aspect, angle, tiltX, tiltY, caption, lifetime };
+}
+
+function mediaOptions(media: Transformable): MediaOptions {
+  return { muted: isVideo(media) && media.muted === true, loop: isVideo(media) && media.loop === true, caption: media.caption ?? "",
+    tiltX: media.tiltX ?? 0, tiltY: media.tiltY ?? 0,
+    lifetime: media.kind === "image-draft" ? media.lifetimeText : media.kind === "image" && media.lifetime ? String(media.lifetime) : "" };
+}
+
+function imageLifetime(text: string) {
+  const seconds = Number(text);
+  if (!text) return undefined;
+  return /^\d+$/.test(text) && seconds >= 1 && seconds <= boardImageLifetimeMaxSeconds ? seconds : null;
 }
 
 function watchedVideoKey({ id, playbackEpoch }: BoardVideo) {
@@ -67,21 +139,45 @@ function readWatchedVideoKey(key: string) {
   return { id, playbackEpoch: Number(epoch ?? 0) };
 }
 
-function BoardVideoOptionFields({ value, onChange, disabled }: {
-  value: VideoOptions; onChange<K extends keyof VideoOptions>(key: K, value: VideoOptions[K]): void; disabled?: boolean;
+function BoardMediaOptionFields({ value, onChange, disabled, video }: {
+  value: MediaOptions; onChange<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]): void; disabled?: boolean; video: boolean;
 }) {
   return <>
-    <div className="room-board-private-options">
+    {video ? <div className="room-board-private-options">
       <label><input type="checkbox" checked={value.muted} disabled={disabled}
         onChange={(event) => onChange("muted", event.currentTarget.checked)}/> Sans son pour tout le salon</label>
       <label><input type="checkbox" checked={value.loop} disabled={disabled}
         onChange={(event) => onChange("loop", event.currentTarget.checked)}/> Lire en boucle</label>
+    </div> : <label className="room-board-private-timer">Durée d’affichage en secondes
+      <input type="number" min="1" max={boardImageLifetimeMaxSeconds} step="1" placeholder="Illimitée" value={value.lifetime}
+        aria-invalid={imageLifetime(value.lifetime) === null || undefined} disabled={disabled}
+        onChange={(event) => onChange("lifetime", event.currentTarget.value)}/>
+    </label>}
+    <div className="room-board-media-tilt">
+      {([['tiltX', 'Inclinaison horizontale'], ['tiltY', 'Inclinaison verticale']] as const).map(([axis, label]) =>
+        <label key={axis}><span>{label}</span><input type="range" min="-180" max="180" step="1" aria-label={label}
+          aria-valuetext={`${value[axis]} °`} value={value[axis]} disabled={disabled}
+          onChange={(event) => onChange(axis, Number(event.currentTarget.value))}/><output aria-hidden="true">{value[axis]}°</output></label>)}
     </div>
-    <label className="room-board-private-caption">Texte sous la vidéo
+    <label className="room-board-private-caption">{video ? "Texte sous la vidéo" : "Texte sous l’image"}
       <textarea maxLength={boardVideoCaptionMaxLength} rows={2} placeholder="Facultatif" value={value.caption} disabled={disabled}
         onChange={(event) => onChange("caption", event.currentTarget.value)}/>
     </label>
   </>;
+}
+
+function KeptMediaControl({ storage, media, status, forget }: {
+  storage: "vidéo" | "image"; media: { file: File } | null; status: KeptStorageStatus; forget(): void;
+}) {
+  if (!media && status !== "remove") return null;
+  const article = storage === "vidéo" ? "la vidéo" : "l’image";
+  const forgetLabel = `Retirer ${article} du clic droit`;
+  return <div className="room-board-kept-video" role="group" aria-label={`${storage === "vidéo" ? "Vidéo" : "Image"} gardée pour le clic droit`}>
+    {media ? <>
+      <span title={media.file.name}>{storage === "vidéo" ? "Vidéo" : "Image"} · {media.file.name}</span>
+      <button type="button" className="icon-btn" title={forgetLabel} aria-label={forgetLabel} onClick={forget}><X size={15}/></button>
+    </> : <button type="button" className="button secondary" onClick={forget}>Réessayer d’effacer {article} gardée</button>}
+  </div>;
 }
 
 function placeVideoControls(surface: DOMRectReadOnly, frame: HTMLElement | null, controls: HTMLDivElement | null, afterCaption = false) {
@@ -234,16 +330,17 @@ function BoardDrawing({ ink }: { ink: BoardInk[] }) {
   return <canvas ref={ref} className="room-board-drawing" aria-hidden="true"/>;
 }
 
-export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQuickVideoChange }: {
+export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQuickVideoChange, onQuickImageChange }: {
   code: string; getToken(): string; anchor: HTMLButtonElement | null; open: boolean; onOpen(): void; onClose(): void;
   onQuickVideoChange?(quick: BoardQuickVideo | null): void;
+  onQuickImageChange?(quick: BoardQuickImage | null): void;
 }) {
   const endpoint = `/api/rooms/${code}/board`;
   const layer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const uploading = useRef<AbortController | null>(null);
-  const videoDraftRef = useRef<VideoDraft | null>(null);
+  const mediaDraftRef = useRef<MediaDraft | null>(null);
   const previewVideo = useRef<HTMLDivElement>(null);
   const previewControls = useRef<HTMLDivElement>(null);
   const settingsVideo = useRef<HTMLDivElement>(null);
@@ -251,8 +348,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const focusVideoSettings = useRef(false);
   const savingVideoOptions = useRef(false);
   const quickSend = useRef<BoardQuickVideo["sendAt"]>(null);
-  const keptVersion = useRef(0);
-  const storedVideoPresent = useRef<boolean | null>(null);
+  const quickImageSend = useRef<BoardQuickImage["sendAt"]>(null);
   const dropDepth = useRef(0);
   const gesture = useRef<Gesture | null>(null);
   const clock = useRef({ generation: -1, revision: -1 });
@@ -300,13 +396,12 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const [width, setWidth] = useState(4);
   const [items, setItems] = useState<BoardItem[]>([]);
   const [draft, setDraft] = useState<BoardItem | null>(null);
-  const [videoDraft, setVideoDraft] = useState<VideoDraft | null>(null);
-  const [videoEdit, setVideoEdit] = useState<VideoEdit | null>(null);
+  const [mediaDraft, setMediaDraft] = useState<MediaDraft | null>(null);
+  const [mediaEdit, setMediaEdit] = useState<MediaEdit | null>(null);
   const [optionsBusy, setOptionsBusy] = useState(false);
   const [optionsApplied, setOptionsApplied] = useState(false);
-  const [keptVideo, setKeptVideo] = useState<PreparedBoardVideo | null>(null);
-  const [keptStorageIssue, setKeptStorageIssue] = useState<KeptStorageIssue | null>(null);
-  const [keptSaveStatus, setKeptSaveStatus] = useState<"saving" | "saved" | null>(null);
+  const keptVideo = useKeptMedia(code, videoStorage);
+  const keptImage = useKeptMedia(code, imageStorage);
   const [videoAudio, setVideoAudio] = useBoardVideoAudio();
   const [selected, setSelected] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
@@ -320,15 +415,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const [clearing, setClearing] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [undoMessage, setUndoMessage] = useState("");
-  const showPreviewControls = shown && Boolean(videoDraft) && !uploadStatus;
-  const keptFeedback = keptStorageIssue ? keptStorageMessage[keptStorageIssue]
-    : keptSaveStatus === "saving" ? "Enregistrement dans ce navigateur…"
-    : keptSaveStatus === "saved" ? "Vidéo gardée dans ce navigateur" : "";
+  const showPreviewControls = shown && Boolean(mediaDraft) && !uploadStatus;
+  const draftKept = mediaDraft?.kind === "image-draft" ? keptImage : keptVideo;
   const tool = open && shown && ready && !confirmClear && !clearing && !undoing ? mode : "view";
-  const editedVideo = videoEdit ? items.find((item): item is BoardVideo => item.id === videoEdit.id && item.kind === "video") : undefined;
-  const videoOptionsAvailable = shown && ready && !confirmClear && !clearing && !undoing && tool !== "draw" && tool !== "erase";
-  const showVideoSettings = Boolean(editedVideo && videoOptionsAvailable && editedVideo.expiresAt > Date.now()
-    && !finishedVideos[watchedVideoKey(editedVideo)] && !closedLoops.has(watchedVideoKey(editedVideo)));
+  const editedMedia = mediaEdit ? items.find((item): item is Visual => item.id === mediaEdit.id && isVisual(item)) : undefined;
+  const mediaOptionsAvailable = shown && ready && !confirmClear && !clearing && !undoing && tool !== "draw" && tool !== "erase";
+  const showMediaSettings = Boolean(editedMedia && mediaOptionsAvailable && (editedMedia.expiresAt === undefined || editedMedia.expiresAt > Date.now())
+    && (editedMedia.kind === "image" || (!finishedVideos[watchedVideoKey(editedMedia)] && !closedLoops.has(watchedVideoKey(editedMedia)))));
   const requestUndo = useEffectEvent(() => { void undoBoard(); });
 
   useEffect(() => {
@@ -348,17 +441,18 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const positionControls = useCallback(() => {
     const surface = layer.current?.getBoundingClientRect();
     if (!surface) return;
-    placeVideoControls(surface, previewVideo.current, previewControls.current);
+    placeVideoControls(surface, previewVideo.current, previewControls.current, true);
     placeVideoControls(surface, settingsVideo.current, settingsControls.current, true);
   }, []);
 
   useLayoutEffect(positionControls);
   useLayoutEffect(() => {
     const surface = layer.current;
-    if ((!showPreviewControls && !showVideoSettings) || !surface) return;
+    if ((!showPreviewControls && !showMediaSettings) || !surface) return;
     const observer = new ResizeObserver(positionControls);
     const caption = settingsVideo.current?.querySelector(".room-board-video-caption");
-    for (const element of [surface, previewVideo.current, previewControls.current, settingsVideo.current, settingsControls.current, caption]) {
+    const previewCaption = previewVideo.current?.querySelector(".room-board-video-caption");
+    for (const element of [surface, previewVideo.current, previewControls.current, settingsVideo.current, settingsControls.current, caption, previewCaption]) {
       if (element) observer.observe(element);
     }
     window.addEventListener("resize", positionControls);
@@ -368,34 +462,30 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       window.removeEventListener("resize", positionControls);
       window.removeEventListener("projection-layout", positionControls);
     };
-  }, [showPreviewControls, showVideoSettings, editedVideo?.id, editedVideo?.caption, positionControls]);
+  }, [showPreviewControls, showMediaSettings, editedMedia?.id, editedMedia?.caption, mediaDraft?.caption, positionControls]);
 
   useLayoutEffect(() => {
-    if (!showVideoSettings || !focusVideoSettings.current) return;
+    if (!showMediaSettings || !focusVideoSettings.current) return;
     focusVideoSettings.current = false;
     settingsControls.current?.querySelector("input")?.focus({ preventScroll: true });
-  }, [showVideoSettings, editedVideo?.id]);
+  }, [showMediaSettings, editedMedia?.id]);
 
   useLayoutEffect(() => {
     quickSend.current = sendKeptVideo;
+    quickImageSend.current = sendKeptImage;
   });
+  const quickVideoFile = keptVideo.media;
+  const quickImageFile = keptImage.media;
   useEffect(() => {
-    let active = true;
-    const version = keptVersion.current;
-    void loadKeptBoardVideo(code).then((video) => {
-      if (!active) return;
-      storedVideoPresent.current = Boolean(video);
-      if (version === keptVersion.current) setKeptVideo(video);
-    }, () => {
-      if (active && version === keptVersion.current) setKeptStorageIssue("load");
-    });
-    return () => { active = false; };
-  }, [code]);
-  useEffect(() => {
-    onQuickVideoChange?.(keptVideo ? { code, label: keptVideo.file.name, muted: keptVideo.muted,
+    onQuickVideoChange?.(quickVideoFile ? { code, label: quickVideoFile.file.name, muted: quickVideoFile.muted,
       sendAt: (clientX, clientY) => quickSend.current?.(clientX, clientY) } : null);
-  }, [code, keptVideo, onQuickVideoChange]);
+  }, [code, quickVideoFile, onQuickVideoChange]);
+  useEffect(() => {
+    onQuickImageChange?.(quickImageFile ? { code, label: quickImageFile.file.name,
+      sendAt: (clientX, clientY) => quickImageSend.current?.(clientX, clientY) } : null);
+  }, [code, quickImageFile, onQuickImageChange]);
   useEffect(() => () => onQuickVideoChange?.(null), [onQuickVideoChange]);
+  useEffect(() => () => onQuickImageChange?.(null), [onQuickImageChange]);
 
   useLayoutEffect(() => {
     const surface = layer.current;
@@ -415,7 +505,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     return () => {
       stopped.current = true;
       uploading.current?.abort();
-      if (videoDraftRef.current) URL.revokeObjectURL(videoDraftRef.current.src);
+      if (mediaDraftRef.current) URL.revokeObjectURL(mediaDraftRef.current.src);
       if (liveTimer.current !== null) window.clearTimeout(liveTimer.current);
       liveTimer.current = null;
       writes.current.clear();
@@ -424,39 +514,41 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     };
   }, []);
 
-  function updateVideoDraft(next: VideoDraft) {
-    videoDraftRef.current = next;
-    setVideoDraft(next);
+  function updateMediaDraft(next: MediaDraft) {
+    mediaDraftRef.current = next;
+    setMediaDraft(next);
   }
 
-  function updateVideoDraftFrame({ id, box, aspect, angle }: VideoDraft) {
-    const current = videoDraftRef.current;
-    if (current?.id === id) updateVideoDraft({ ...current, box, aspect, angle });
+  function updateMediaDraftFrame({ id, box, aspect, angle }: MediaDraft) {
+    const current = mediaDraftRef.current;
+    if (current?.id === id) updateMediaDraft({ ...current, box, aspect, angle });
   }
 
-  function updateVideoDraftOptions(options: Partial<Pick<VideoDraft, "muted" | "loop" | "caption">>) {
-    const current = videoDraftRef.current;
-    if (current) updateVideoDraft({ ...current, ...options });
+  function updateMediaDraftOptions<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]) {
+    const current = mediaDraftRef.current;
+    if (!current) return;
+    if (key === "lifetime" && current.kind === "image-draft") updateMediaDraft({ ...current, lifetimeText: String(value) });
+    else updateMediaDraft({ ...current, [key]: value });
   }
 
-  function openVideoSettings(id: string, keyboard = false) {
-    if (!videoOptionsAvailable || savingVideoOptions.current) return;
+  function openMediaSettings(id: string, keyboard = false) {
+    if (!mediaOptionsAvailable || savingVideoOptions.current) return;
     setSelected(id);
-    if (videoEdit?.id === id) {
+    if (mediaEdit?.id === id) {
       if (keyboard) settingsControls.current?.querySelector("input")?.focus({ preventScroll: true });
       return;
     }
     focusVideoSettings.current = keyboard;
     setOptionsApplied(false);
-    setVideoEdit({ id, patch: {} });
+    setMediaEdit({ id, patch: {} });
   }
 
-  function changeVideoOption<K extends keyof VideoOptions>(key: K, value: VideoOptions[K]) {
-    if (!editedVideo) return;
-    const baseline = videoOptions(editedVideo);
+  function changeMediaOption<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]) {
+    if (!editedMedia) return;
+    const baseline = mediaOptions(editedMedia);
     setOptionsApplied(false);
-    setVideoEdit((current) => {
-      if (current?.id !== editedVideo.id) return current;
+    setMediaEdit((current) => {
+      if (current?.id !== editedMedia.id) return current;
       const patch = { ...current.patch };
       if (value === baseline[key]) delete patch[key];
       else patch[key] = value;
@@ -464,38 +556,44 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     });
   }
 
-  async function applyVideoOptions() {
-    if (!editedVideo || !videoEdit || savingVideoOptions.current) return;
-    const baseline = videoOptions(editedVideo);
-    const { muted, loop, caption } = videoEdit.patch;
-    const patch: Partial<VideoOptions> = {};
-    if (muted !== undefined && muted !== baseline.muted) patch.muted = muted;
-    if (loop !== undefined && loop !== baseline.loop) patch.loop = loop;
-    if (caption !== undefined && caption.trim() !== baseline.caption) patch.caption = caption.trim();
-    const { id } = editedVideo;
+  async function applyMediaOptions() {
+    if (!editedMedia || !mediaEdit || savingVideoOptions.current) return;
+    const baseline = mediaOptions(editedMedia);
+    const patch: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries(mediaEdit.patch) as [keyof MediaOptions, MediaOptions[keyof MediaOptions]][]) {
+      if (field === "lifetime") {
+        const lifetime = imageLifetime(String(value));
+        if (lifetime === null) return;
+        if (lifetime !== imageLifetime(baseline.lifetime)) patch.lifetime = lifetime ?? null;
+      } else {
+        const changed = field === "caption" ? String(value).trim() : value;
+        if (changed !== baseline[field]) patch[field] = changed;
+      }
+    }
+    const { id } = editedMedia;
     if (!Object.keys(patch).length) {
-      setVideoEdit({ id, patch: {} });
+      setMediaEdit({ id, patch: {} });
       return;
     }
     savingVideoOptions.current = true;
     setOptionsBusy(true);
-    const saved = await save(id, "video-options", patch);
+    const saved = await save(id, editedMedia.kind === "image" ? "image-options" : "video-options", patch);
     savingVideoOptions.current = false;
     if (stopped.current) return;
     setOptionsBusy(false);
     if (saved) {
-      setVideoEdit((current) => current?.id === id ? { id, patch: {} } : current);
+      setMediaEdit((current) => current?.id === id ? { id, patch: {} } : current);
       setOptionsApplied(true);
     }
   }
 
-  function discardVideoDraft() {
-    const current = videoDraftRef.current;
+  function discardMediaDraft() {
+    const current = mediaDraftRef.current;
     if (!current) return;
     if (gesture.current && "image" in gesture.current && gesture.current.image.id === current.id) gesture.current = null;
     URL.revokeObjectURL(current.src);
-    videoDraftRef.current = null;
-    setVideoDraft(null);
+    mediaDraftRef.current = null;
+    setMediaDraft(null);
     setSelected((selectedId) => selectedId === current.id ? "" : selectedId);
   }
 
@@ -507,7 +605,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   }, [open]);
 
   useEffect(() => {
-    if (!open && !showVideoSettings) return;
+    if (!open && !showMediaSettings) return;
     function deselect(event: globalThis.PointerEvent) {
       if (event.target instanceof Element && !event.target.closest("[data-board-image], .room-board-private-actions")) setSelected("");
     }
@@ -517,7 +615,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       setMode("view");
       setSelected("");
       setConfirmClear(false);
-      setVideoEdit(null);
+      setMediaEdit(null);
     }
     document.addEventListener("pointerdown", deselect, true);
     document.addEventListener("keydown", escape);
@@ -525,7 +623,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       document.removeEventListener("pointerdown", deselect, true);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, showVideoSettings]);
+  }, [open, showMediaSettings]);
 
   useEffect(() => { setShown(localStorage.getItem(visibilityKey) !== "false"); }, []);
   const videoHistoryKey = `projection-board-played-${code}`;
@@ -576,7 +674,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     const latest = currentPlaybackEpochs.current.get(video.id);
     if (latest !== undefined && latest !== (video.playbackEpoch ?? 0)) return;
     setSelected((current) => current === video.id ? "" : current);
-    setVideoEdit((current) => current?.id === video.id ? null : current);
+    setMediaEdit((current) => current?.id === video.id ? null : current);
     if (video.loop) setClosedLoops((previous) => new Set(previous).add(watchedVideoKey(video)));
     else rememberFinished([video]);
   }
@@ -637,7 +735,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           writes.current.clear();
           setDraft(null);
           setSelected("");
-          setVideoEdit(null);
+          setMediaEdit(null);
         }
         clock.current = { generation: next.generation, revision: next.revision };
         reconcileVideoPlayback(next.items);
@@ -664,12 +762,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     };
   }, [endpoint, getToken, shown, reconcileVideoPlayback]);
 
-  async function save(id: string, action: string, body: Record<string, unknown> = {}, generation = clock.current.generation) {
+  async function save(id: string, action: string, body: Record<string, unknown> = {}, generation = clock.current.generation, signal?: AbortSignal) {
     if (generation < 0 || generation !== clock.current.generation) return false;
     try {
+      const timeout = AbortSignal.timeout(6000);
       const response = await fetch(endpoint, { method: "POST", headers: {
         "Content-Type": "application/json", "X-Projection-Session": getToken(),
-      }, body: JSON.stringify({ ...body, action, id, generation }), signal: AbortSignal.timeout(6000) });
+      }, body: JSON.stringify({ ...body, action, id, generation }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (!response.ok) {
         const result = await response.json<{ error?: string }>().catch(() => null);
         throw new Error(result?.error || "Impossible d’enregistrer le calque.");
@@ -681,7 +780,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         clock.current.generation = generation + 1;
         writes.current.clear();
         gesture.current = null;
-        setVideoEdit(null);
+        setMediaEdit(null);
       }
       latestWrite.current = Math.max(latestWrite.current, revision);
       setError("");
@@ -691,13 +790,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         setUndoMessage(removed.size ? "Dernier geste annulé." : "Aucun geste à annuler.");
       } else {
         if (payload?.kind === "video") reconcileVideoPlayback([payload]);
-        if (action === "remove") setVideoEdit((current) => current?.id === id ? null : current);
+        if (action === "remove") setMediaEdit((current) => current?.id === id ? null : current);
         setItems((previous) => action === "clear" ? [] : payload
           ? mergeItems(previous, [payload]) : previous.filter((entry) => entry.id !== id));
       }
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Impossible d’enregistrer le calque.");
+      if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "Impossible d’enregistrer le calque.");
       return false;
     }
   }
@@ -729,7 +828,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   function publishGesture(active: Gesture, final = false) {
     const item = "ink" in active ? active.ink : active.image;
-    if (item.kind === "video-draft") return;
+    if (item.kind === "video-draft" || item.kind === "image-draft") return;
     const update: LiveWrite = {
       id: item.id, action: isVisual(item) ? "move" : item.kind, generation: active.generation, final,
       data: "ink" in active ? { ...active.ink, gesture: active.group } : {
@@ -772,7 +871,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     setUndoMessage("");
     setClearing(true);
     if (await save("", "clear")) {
-      discardVideoDraft();
+      discardMediaDraft();
       setSelected("");
       setDraft(null);
     }
@@ -884,7 +983,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     }
     if (JSON.stringify(active.image) === JSON.stringify(previousImage)) return;
     active.changed = true;
-    if (active.image.kind === "video-draft") updateVideoDraftFrame(active.image);
+    if (isMediaDraft(active.image)) updateMediaDraftFrame(active.image);
     else {
       setDraft(active.image);
       publishGesture(active);
@@ -896,9 +995,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     if (!active || active.pointer !== event.pointerId) return;
     if (event.type === "pointerup") updateGesture(event);
     gesture.current = null;
-    if ("image" in active && active.image.kind === "video-draft") return;
-    if (event.type === "pointerup" && "image" in active && active.image.kind === "video" && active.action === "move" && !active.changed) {
-      openVideoSettings(active.image.id);
+    if ("image" in active && isMediaDraft(active.image)) return;
+    if (event.type === "pointerup" && "image" in active && active.action === "move" && !active.changed) {
+      openMediaSettings(active.image.id);
     }
     if ("ink" in active || active.changed) {
       publishGesture(active, true);
@@ -913,17 +1012,20 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     return { x: clamp(x, 0, boardScale - w), y: clamp(y, 0, boardScale - h), w, h };
   }
 
-  async function addMedia(file?: File, target?: BoardPoint, fromClipboard = false) {
-    if (!file || uploading.current || !layer.current || !ready || (!shown && !fromClipboard)) return;
+  async function addMedia(originalFile?: File, target?: BoardPoint, fromClipboard = false) {
+    if (!originalFile || uploading.current || !layer.current || !ready || (!shown && !fromClipboard)) return;
+    if (mediaDraftRef.current) {
+      setError("Envoie ou annule le média en préparation avant d’en ajouter un autre.");
+      return;
+    }
     const surface = shown ? layer.current : layer.current.closest(".screen-app");
     const bounds = surface?.getBoundingClientRect();
     if (!bounds?.width || !bounds.height) return;
-    const video = Boolean(filmType(file.name));
-    const gif = gifFile(file);
-    if (video && videoDraftRef.current) {
-      setError("Envoie ou annule la vidéo en préparation avant d’en ajouter une autre.");
-      return;
-    }
+    const gif = gifFile(originalFile);
+    const file = gif && !/\.gif$/i.test(originalFile.name)
+      ? new File([originalFile], (originalFile.name || "image") + ".gif", { type: "image/gif", lastModified: originalFile.lastModified })
+      : originalFile;
+    const video = !gif && Boolean(filmType(file.name));
     if (video && file.size > boardVideoBytes || gif && file.size > boardGifBytes) {
       setError(video ? "La vidéo dépasse 150 Mo." : "Le GIF dépasse 25 Mo.");
       return;
@@ -933,61 +1035,36 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     setError("");
     setUploadStatus(video ? "Préparation de la vidéo…" : gif ? "Préparation du GIF…" : "Préparation de l’image…");
     const generation = clock.current.generation;
-    let previewUrl = "";
+    let src = "";
     try {
+      src = URL.createObjectURL(file);
+      const id = crypto.randomUUID();
+      let next: MediaDraft;
       if (video) {
-        previewUrl = URL.createObjectURL(file);
-        const { duration, width, height } = await readVideoMetadata(previewUrl, controller.signal);
+        const { duration, width, height } = await readVideoMetadata(src, controller.signal);
         if (duration > boardVideoMaxSeconds) throw new Error("Choisis une vidéo de deux heures maximum.");
-        if (controller.signal.aborted || stopped.current || generation !== clock.current.generation) return;
-        const id = crypto.randomUUID();
-        updateVideoDraft({ kind: "video-draft", id, file, src: previewUrl, duration, muted: false, loop: false, caption: "",
-          box: mediaBox(bounds, width, height, 340, target), aspect: mediaAspect(width, height) });
-        previewUrl = "";
-        onOpen();
-        setMode("image");
-        setSelected(id);
-      } else if (gif) {
-        const metadata = await createImageBitmap(file);
-        const box = mediaBox(bounds, metadata.width, metadata.height, 280, target);
-        const aspect = mediaAspect(metadata.width, metadata.height);
-        metadata.close();
-        if (controller.signal.aborted || generation !== clock.current.generation) return;
-        const item = await uploadBoardMedia(code, getToken(), file, { box, aspect, generation }, controller.signal, (sent) => {
-          setUploadStatus(`Envoi du GIF · ${Math.round(sent / file.size * 100)} %`);
-        });
-        if (stopped.current || generation !== clock.current.generation) return;
-        setItems((previous) => mergeItems(previous, [item]));
-        if (target) onOpen();
-        setMode("image");
-        setSelected(item.id);
+        next = { kind: "video-draft", id, file, src, duration, muted: false, loop: false, caption: "",
+          box: mediaBox(bounds, width, height, 340, target), aspect: mediaAspect(width, height) };
       } else {
-        const image = await prepareImage(file);
-        if (controller.signal.aborted || generation !== clock.current.generation) return;
-        const id = crypto.randomUUID();
-        const box = fromClipboard ? pastedImageBox(bounds, image.width, image.height) : mediaBox(bounds, image.width, image.height, 280, target);
-        const data = { image: image.data, box, aspect: mediaAspect(image.width, image.height) };
-        if (fromClipboard) {
-          if (!await save(id, "image", data, generation)
-            || controller.signal.aborted || stopped.current || generation !== clock.current.generation) return;
-          if (!shown) {
-            localStorage.setItem(visibilityKey, "true");
-            setShown(true);
-          }
-          onOpen();
-          setMode("image");
-          setSelected(id);
-          return;
-        }
-        if (target) onOpen();
-        setMode("image");
-        setSelected(id);
-        await save(id, "image", data, generation);
+        const bitmap = gif ? await createImageBitmap(file) : undefined;
+        const prepared = bitmap ?? await prepareImage(file);
+        const { width, height } = prepared;
+        bitmap?.close();
+        const box = fromClipboard ? pastedImageBox(bounds, width, height) : mediaBox(bounds, width, height, 280, target);
+        next = { kind: "image-draft", id, file, src, box, aspect: mediaAspect(width, height), caption: "", lifetimeText: "",
+          data: "data" in prepared ? prepared.data : undefined };
       }
+      if (controller.signal.aborted || stopped.current || generation !== clock.current.generation) return;
+      updateMediaDraft(next);
+      src = "";
+      if (!shown) showBoard();
+      onOpen();
+      setMode("image");
+      setSelected(id);
     } catch (reason) {
       if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Impossible de charger ce média.");
     } finally {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (src) URL.revokeObjectURL(src);
       if (uploading.current === controller) uploading.current = null;
       if (!stopped.current) setUploadStatus("");
     }
@@ -995,7 +1072,12 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   useBoardImagePaste(ready, (file) => { void addMedia(file, undefined, true); });
 
-  async function sharePreparedVideo(current: PreparedBoardVideo, draftId?: string) {
+  function showBoard() {
+    localStorage.setItem(visibilityKey, "true");
+    setShown(true);
+  }
+
+  async function sharePreparedMedia(current: PreparedBoardVideo | PreparedBoardImage, draftId?: string, imageData?: string) {
     if (uploading.current || !ready || confirmClear || clearing || undoing) return;
     if (draftId && gesture.current && "image" in gesture.current && gesture.current.image.id === draftId) gesture.current = null;
     const { file } = current;
@@ -1003,77 +1085,80 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     const controller = new AbortController();
     uploading.current = controller;
     setError("");
-    setUploadStatus("Envoi de la vidéo…");
+    const name = "duration" in current ? "de la vidéo" : gifFile(file) ? "du GIF" : "de l’image";
+    setUploadStatus("Envoi " + name + "…");
     try {
-      const item = await uploadBoardMedia(code, getToken(), file, { ...videoPlacement(current), generation }, controller.signal, (sent) => {
-        setUploadStatus(`Envoi de la vidéo · ${Math.round(sent / file.size * 100)} %`);
-      });
-      if (stopped.current || generation !== clock.current.generation) return;
-      if (draftId && videoDraftRef.current?.id === draftId) {
-        discardVideoDraft();
-        setMode("image");
-        setSelected(item.id);
+      const progress = (sent: number) => setUploadStatus("Envoi " + name + " · " + Math.round(sent / file.size * 100) + " %");
+      let asset: Visual | undefined;
+      let id: string;
+      if ("duration" in current) {
+        asset = await uploadBoardMedia(code, getToken(), file, { ...videoPlacement(current), generation }, controller.signal, progress);
+        id = asset.id;
+      } else if (gifFile(file)) {
+        asset = await uploadBoardMedia(code, getToken(), file, { ...imagePlacement(current), generation }, controller.signal, progress);
+        id = asset.id;
+      } else {
+        const image = imageData ?? (await prepareImage(file)).data;
+        if (controller.signal.aborted || stopped.current || generation !== clock.current.generation) return;
+        id = crypto.randomUUID();
+        if (!await save(id, "image", { ...imagePlacement(current), image }, generation, controller.signal)) return;
       }
-      setItems((previous) => mergeItems(previous, [item]));
+      if (stopped.current || generation !== clock.current.generation) return;
+      if (draftId && mediaDraftRef.current?.id === draftId) {
+        discardMediaDraft();
+        setMode("image");
+        setSelected(id);
+      }
+      const shared = asset;
+      if (shared) setItems((previous) => mergeItems(previous, [shared]));
     } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Impossible d’envoyer cette vidéo.");
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Impossible d’envoyer ce média.");
     } finally {
       if (uploading.current === controller) uploading.current = null;
       if (!stopped.current) setUploadStatus("");
     }
   }
 
-  function sendVideoDraft() {
-    const current = videoDraftRef.current;
-    if (shown && current) void sharePreparedVideo(current, current.id);
+  function sendMediaDraft() {
+    const current = mediaDraftRef.current;
+    if (!shown || !current) return;
+    if (current.kind === "video-draft") void sharePreparedMedia(current, current.id);
+    else {
+      const lifetime = imageLifetime(current.lifetimeText);
+      if (lifetime !== null) void sharePreparedMedia({ ...current, lifetime }, current.id, current.data);
+    }
   }
 
-  function keepVideoDraft() {
-    const current = videoDraftRef.current;
-    if (!current || keptSaveStatus === "saving") return;
-    const version = ++keptVersion.current;
-    const video = { ...videoPlacement(current), file: current.file };
-    setKeptVideo(video);
-    setKeptStorageIssue(null);
-    setKeptSaveStatus("saving");
-    void saveKeptBoardVideo(code, video).then(() => {
-      if (stopped.current) return;
-      storedVideoPresent.current = true;
-      if (version === keptVersion.current) setKeptSaveStatus("saved");
-    }, () => {
-      if (stopped.current || version !== keptVersion.current) return;
-      setKeptSaveStatus(null);
-      setKeptStorageIssue("save");
-    });
+  function keepMediaDraft() {
+    const current = mediaDraftRef.current;
+    if (!current) return;
+    if (current.kind === "video-draft") keptVideo.keep({ ...videoPlacement(current), file: current.file });
+    else {
+      const lifetime = imageLifetime(current.lifetimeText);
+      if (lifetime !== null) keptImage.keep({ ...imagePlacement(current), file: current.file, lifetime });
+    }
   }
 
-  function forgetKeptVideo() {
-    const version = ++keptVersion.current;
-    setKeptVideo(null);
-    setKeptStorageIssue(null);
-    setKeptSaveStatus(null);
-    void removeKeptBoardVideo(code).then(() => {
-      if (!stopped.current) storedVideoPresent.current = false;
-    }, () => {
-      if (!stopped.current && version === keptVersion.current && storedVideoPresent.current !== false) setKeptStorageIssue("remove");
-    });
-  }
-
-  function sendKeptVideo(clientX: number, clientY: number) {
-    if (!keptVideo || !layer.current || uploading.current || !ready || confirmClear || clearing || undoing) return;
+  function sendKeptMedia(current: PreparedBoardVideo | PreparedBoardImage | null, clientX: number, clientY: number) {
+    if (!current || !layer.current || uploading.current || !ready || confirmClear || clearing || undoing) return;
     const surface = shown ? layer.current : layer.current.closest(".screen-app");
     const bounds = surface?.getBoundingClientRect();
     if (!bounds?.width || !bounds.height) return;
-    const fitted = fitBoardBox(keptVideo.box, bounds.width / bounds.height, keptVideo.aspect);
+    const fitted = fitBoardBox(current.box, bounds.width / bounds.height, current.aspect);
     const w = clamp(fitted.w, 8, boardScale);
     const h = clamp(fitted.h, 8, boardScale);
     const x = clamp((clientX - bounds.left) / bounds.width * boardScale - w / 2, 0, boardScale - w);
     const y = clamp((clientY - bounds.top) / bounds.height * boardScale - h / 2, 0, boardScale - h);
-    if (!shown) {
-      localStorage.setItem(visibilityKey, "true");
-      setShown(true);
-    }
-    void sharePreparedVideo({ ...keptVideo, box: { x, y, w, h } });
+    if (!shown) showBoard();
+    void sharePreparedMedia({ ...current, box: { x, y, w, h } });
+  }
+
+  function sendKeptVideo(clientX: number, clientY: number) {
+    sendKeptMedia(keptVideo.media, clientX, clientY);
+  }
+
+  function sendKeptImage(clientX: number, clientY: number) {
+    sendKeptMedia(keptImage.media, clientX, clientY);
   }
 
   const receiveDrop = useEffectEvent((file: File, clientX: number, clientY: number) => {
@@ -1147,7 +1232,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   function imageKeys(event: KeyboardEvent, image: Transformable, action: ImageAction) {
     const directions: Record<string, BoardPoint> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const delta = directions[event.key];
-    if (!delta || tool === "draw" || tool === "erase" || (image.kind === "video-draft" && uploading.current)) return;
+    if (!delta || tool === "draw" || tool === "erase" || (isMediaDraft(image) && uploading.current)) return;
     event.preventDefault();
     setMode("image");
     setSelected(image.id);
@@ -1156,7 +1241,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       : action === "rotate" ? { ...image, angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) }
       : resizeMedia(image, dx * 15, dy * 15, action, event.shiftKey, viewportAspect);
     if (updated === image) return;
-    if (updated.kind === "video-draft") updateVideoDraftFrame(updated);
+    if (isMediaDraft(updated)) updateMediaDraftFrame(updated);
     else void save(image.id, "move", { box: updated.box, ...(action === "rotate" ? { angle: updated.angle }
       : action === "move" ? {} : { aspect: updated.aspect }) });
   }
@@ -1168,7 +1253,8 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     const key = watchedVideoKey(item);
     return !finishedVideos[key] && !closedLoops.has(key);
   });
-  const nextExpiry = videos.reduce((earliest, video) => Math.min(earliest, video.expiresAt), Infinity);
+  const images = visuals.filter((item): item is BoardImage => item.kind === "image" && (item.expiresAt === undefined || item.expiresAt > now));
+  const nextExpiry = [...videos, ...images].reduce((earliest, visual) => Math.min(earliest, visual.expiresAt ?? Infinity), Infinity);
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return;
     const timer = window.setTimeout(() => {
@@ -1177,8 +1263,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     return () => window.clearTimeout(timer);
   }, [nextExpiry]);
   const watched = new Set(videos.map((video) => video.id));
-  const media: Transformable[] = visuals.filter((item) => item.kind === "image" || (shown && watched.has(item.id)));
-  if (shown && videoDraft) media.push(videoDraft);
+  const shownImages = new Set(images.map((image) => image.id));
+  const media: Transformable[] = visuals.filter((item) => shownImages.has(item.id) || (shown && watched.has(item.id)));
+  if (shown && mediaDraft) media.push(mediaDraft);
   const ink = items.filter((item): item is BoardInk => !isVisual(item));
   if (draft && !isVisual(draft)) {
     const index = ink.findIndex((entry) => entry.id === draft.id);
@@ -1186,7 +1273,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     else ink.push(draft);
   }
   const editable = open && ready && !confirmClear && !clearing && !undoing && (tool === "view" || tool === "image");
-  const displayedVideoOptions = editedVideo && videoEdit ? { ...videoOptions(editedVideo), ...videoEdit.patch } : undefined;
+  const displayedMediaOptions = editedMedia && mediaEdit ? { ...mediaOptions(editedMedia), ...mediaEdit.patch } : undefined;
+  const draftLifetimeInvalid = mediaDraft?.kind === "image-draft" && imageLifetime(mediaDraft.lifetimeText) === null;
+  const optionsLifetimeInvalid = editedMedia?.kind === "image" && displayedMediaOptions && imageLifetime(displayedMediaOptions.lifetime) === null;
 
   return <>
     <div ref={layer} className="room-board" data-tool={tool} data-drop-active={dropActive || undefined} data-deposit-control hidden={!shown}
@@ -1197,39 +1286,47 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         const visibleImage = draft && isVisual(draft) && draft.id === image.id ? draft : image;
         const box = displayedBox(visibleImage);
         const angle = visibleImage.angle ?? 0;
-        const privatePreview = image.kind === "video-draft";
-        const publishedVideo = image.kind === "video";
-        const settingsAttached = publishedVideo && showVideoSettings && editedVideo?.id === image.id;
+        const privatePreview = isMediaDraft(image);
+        const video = isVideo(image);
+        const settingsAttached = !privatePreview && showMediaSettings && editedMedia?.id === image.id;
         const canTransform = settingsAttached || (editable && (!privatePreview || !uploadStatus));
         const editing = canTransform && (image.id === selected || settingsAttached);
-        const description = image.kind === "image" ? "l’image" : "la vidéo";
+        const description = video ? "la vidéo" : "l’image";
+        const settingsLabel = "Modifier les réglages de " + description;
+        const tiltX = (settingsAttached ? displayedMediaOptions?.tiltX : undefined) ?? image.tiltX ?? 0;
+        const tiltY = (settingsAttached ? displayedMediaOptions?.tiltY : undefined) ?? image.tiltY ?? 0;
         return <div key={image.id} ref={privatePreview ? previewVideo : settingsAttached ? settingsVideo : undefined}
           className="room-board-image" data-board-image data-selected={editing || undefined}
-          data-board-video-draft={privatePreview || undefined}
-          data-board-published-video={publishedVideo || undefined}
+          data-board-video-draft={image.kind === "video-draft" || undefined}
+          data-board-image-draft={image.kind === "image-draft" || undefined}
+          data-board-published-video={image.kind === "video" || undefined}
+          data-board-published-image={image.kind === "image" || undefined}
           data-aspect={Boolean(visibleImage.aspect || legacyVideoAspects[image.id]) || undefined}
           style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%`, "--board-angle": `${angle}deg` } as CSSProperties}>
-          {privatePreview ? <video className="room-board-video" src={image.src} muted playsInline preload="auto" aria-label="Aperçu vidéo privé"/>
-            : image.kind === "video" ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}
-              audio={videoAudio} sharedMuted={image.muted === true} loop={image.loop === true} playbackEpoch={image.playbackEpoch ?? 0}
-              onAspect={image.aspect ? undefined : (aspect) => setLegacyVideoAspects((previous) => ({ ...previous, [image.id]: aspect }))}/>
-              : <BoardRaster endpoint={endpoint} asset={image.mime === "image/gif" ? boardMediaPath(code, image.id) : undefined}
-                id={image.id} getToken={getToken}/>}
-          {publishedVideo && image.caption && <BoardVideoCaption text={image.caption} box={box} angle={angle}/>}
-          {(canTransform || (publishedVideo && videoOptionsAvailable)) && <button type="button" className="room-board-grab"
-            data-open-video={publishedVideo && !canTransform || undefined}
-            aria-label={publishedVideo && !editable ? "Modifier les réglages de la vidéo" : `Sélectionner ou déplacer ${description}`}
-            aria-expanded={publishedVideo ? settingsAttached : undefined}
-            title={publishedVideo ? "Modifier les réglages de la vidéo" : undefined}
+          <div className="room-board-media-visual" style={{ "--board-tilt-x": `${tiltX}deg`, "--board-tilt-y": `${tiltY}deg` } as CSSProperties}>
+            {image.kind === "video-draft" ? <video className="room-board-video" src={image.src} muted playsInline preload="auto" aria-label="Aperçu vidéo privé"/>
+              : image.kind === "image-draft" ? <img src={image.src} alt="Aperçu privé de l’image" draggable={false}/>
+              : image.kind === "video" ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}
+                audio={videoAudio} sharedMuted={image.muted === true} loop={image.loop === true} playbackEpoch={image.playbackEpoch ?? 0}
+                onAspect={image.aspect ? undefined : (aspect) => setLegacyVideoAspects((previous) => ({ ...previous, [image.id]: aspect }))}/>
+                : <BoardRaster endpoint={endpoint} asset={image.mime === "image/gif" ? boardMediaPath(code, image.id) : undefined}
+                  id={image.id} getToken={getToken}/>}
+            {image.caption?.trim() && <BoardVideoCaption text={image.caption}/>}
+          </div>
+          {(canTransform || (!privatePreview && mediaOptionsAvailable)) && <button type="button" className="room-board-grab"
+            data-open-video={!privatePreview && !canTransform || undefined}
+            aria-label={!privatePreview && !editable ? settingsLabel : `Sélectionner ou déplacer ${description}`}
+            aria-expanded={!privatePreview ? settingsAttached : undefined}
+            title={!privatePreview ? settingsLabel : undefined}
             onPointerDown={canTransform ? (event) => startImage(event, image, "move") : undefined}
             onClick={(event) => {
-              if (!publishedVideo) setSelected(image.id);
-              else if (!canTransform || event.detail === 0) openVideoSettings(image.id, event.detail === 0);
+              if (privatePreview) setSelected(image.id);
+              else if (!canTransform || event.detail === 0) openMediaSettings(image.id, event.detail === 0);
             }} onKeyDown={canTransform ? (event) => imageKeys(event, image, "move") : undefined}/>}
           {editing && <>
             <button type="button" className="room-board-handle room-board-remove" aria-label={privatePreview ? "Retirer l’aperçu privé" : `Supprimer ${description}`}
               title={privatePreview ? "Retirer l’aperçu privé" : `Supprimer ${description}`} onClick={() => {
-                if (privatePreview) discardVideoDraft();
+                if (privatePreview) discardMediaDraft();
                 else { setSelected(""); void save(image.id, "remove"); }
               }}><X size={14}/></button>
             <button type="button" className="room-board-handle room-board-rotate" aria-label={`Faire pivoter ${description}`} title="Fais glisser pour faire pivoter"
@@ -1246,35 +1343,37 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         </div>;
       })}
       <BoardDrawing ink={ink}/>
-      {showPreviewControls && videoDraft && <div ref={previewControls} className="room-board-private-actions"
-        role="group" aria-label="Aperçu privé de la vidéo" data-deposit-control
+      {showPreviewControls && mediaDraft && <div ref={previewControls} className="room-board-private-actions"
+        role="group" aria-label={`Aperçu privé de ${isVideo(mediaDraft) ? "la vidéo" : "l’image"}`} data-deposit-control
         onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => {
           if (event.target instanceof Element && event.target.closest("textarea, input")) event.stopPropagation();
         }}>
-        <BoardVideoOptionFields value={videoDraft} onChange={(key, value) => updateVideoDraftOptions({ [key]: value })}/>
+        <BoardMediaOptionFields video={isVideo(mediaDraft)} value={mediaOptions(mediaDraft)} onChange={updateMediaDraftOptions}/>
         <div className="room-board-actions">
-          <button type="button" className="button secondary" title={keptVideo ? "Remplacer la vidéo gardée" : undefined}
-            disabled={keptSaveStatus === "saving"} onClick={keepVideoDraft}>Garder pour le clic droit</button>
-          <button type="button" className="button secondary" onClick={discardVideoDraft}>Annuler la préparation</button>
-          <button type="button" className="button primary" disabled={confirmClear || clearing || undoing} onClick={sendVideoDraft}>Envoyer</button>
+          <button type="button" className="button secondary" title={draftKept.media ? "Remplacer le média gardé" : undefined}
+            disabled={draftKept.status === "saving" || draftLifetimeInvalid} onClick={keepMediaDraft}>Garder pour le clic droit</button>
+          <button type="button" className="button secondary" onClick={discardMediaDraft}>Annuler la préparation</button>
+          <button type="button" className="button primary" disabled={confirmClear || clearing || undoing || draftLifetimeInvalid} onClick={sendMediaDraft}>Envoyer</button>
         </div>
-        {keptFeedback && <span className={keptStorageIssue ? "room-board-kept-notice" : undefined} role="status">{keptFeedback}</span>}
+        {draftLifetimeInvalid && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
+        {draftKept.feedback && <span className={draftKept.issue ? "room-board-kept-notice" : undefined} role="status">{draftKept.feedback}</span>}
       </div>}
-      {showVideoSettings && displayedVideoOptions && videoEdit && <div ref={settingsControls}
-        className="room-board-private-actions room-board-video-settings" role="group" aria-label="Réglages de la vidéo du calque"
+      {showMediaSettings && editedMedia && displayedMediaOptions && mediaEdit && <div ref={settingsControls}
+        className="room-board-private-actions room-board-video-settings" role="group" aria-label={`Réglages de ${isVideo(editedMedia) ? "la vidéo" : "l’image"} du calque`}
         data-deposit-control onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => {
           if (event.target instanceof Element && event.target.closest("textarea, input")) event.stopPropagation();
         }}>
         <header className="room-board-video-settings-head">
-          <strong>Réglages de la vidéo</strong>
-          <button type="button" className="icon-btn" aria-label="Fermer les réglages de la vidéo" onClick={() => setVideoEdit(null)}><X size={15}/></button>
+          <strong>Réglages de {isVideo(editedMedia) ? "la vidéo" : "l’image"}</strong>
+          <button type="button" className="icon-btn" aria-label={`Fermer les réglages de ${isVideo(editedMedia) ? "la vidéo" : "l’image"}`} onClick={() => setMediaEdit(null)}><X size={15}/></button>
         </header>
-        <BoardVideoOptionFields value={displayedVideoOptions} onChange={changeVideoOption} disabled={optionsBusy}/>
+        <BoardMediaOptionFields video={isVideo(editedMedia)} value={displayedMediaOptions} onChange={changeMediaOption} disabled={optionsBusy}/>
         <div className="room-board-actions">
-          <button type="button" className="button primary" disabled={optionsBusy || !Object.keys(videoEdit.patch).length}
-            onClick={() => void applyVideoOptions()}>{optionsBusy ? "Application…" : "Appliquer"}</button>
+          <button type="button" className="button primary" disabled={optionsBusy || optionsLifetimeInvalid || !Object.keys(mediaEdit.patch).length}
+            onClick={() => void applyMediaOptions()}>{optionsBusy ? "Application…" : "Appliquer"}</button>
           {optionsApplied && <span role="status">Réglages appliqués</span>}
         </div>
+        {optionsLifetimeInvalid && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
       </div>}
       {dropActive && <div className="room-board-drop-hint" aria-hidden="true">Dépose le média ici</div>}
     </div>
@@ -1302,16 +1401,16 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           <button type="button" className="icon-btn" aria-label="Déplacer ou redimensionner les médias" title="Déplacer ou redimensionner les médias"
             aria-pressed={tool === "image"} disabled={!shown || !ready || !media.length || confirmClear}
             onClick={() => setMode(tool === "image" ? "view" : "image")}><Move size={16}/></button>
-          <button type="button" className="icon-btn" aria-label="Ajouter une image au calque" title="Ajouter une image ou un GIF" disabled={!shown || !ready || Boolean(uploadStatus) || confirmClear}
+          <button type="button" className="icon-btn" aria-label="Ajouter une image au calque" title="Ajouter une image ou un GIF" disabled={!shown || !ready || Boolean(uploadStatus) || Boolean(mediaDraft) || confirmClear}
             onClick={() => input.current?.click()}><ImagePlus size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Ajouter une vidéo temporaire" title="Ajouter une vidéo temporaire · 150 Mo max"
-            disabled={!shown || !ready || Boolean(uploadStatus) || Boolean(videoDraft) || confirmClear}
+            disabled={!shown || !ready || Boolean(uploadStatus) || Boolean(mediaDraft) || confirmClear}
             onClick={() => videoInput.current?.click()}><FileVideo size={16}/></button>
           <button type="button" className="icon-btn" aria-label="Annuler le dernier geste" title="Annuler · Ctrl+Z ou ⌘Z"
             aria-keyshortcuts="Control+Z Meta+Z" disabled={!ready || !shown || clearing || confirmClear || undoing}
             onClick={() => void undoBoard()}><Undo2 size={16}/></button>
           <button type="button" className="icon-btn clear-room-board" aria-label="Tout effacer du calque" title="Tout effacer"
-            disabled={!ready || (!items.length && !draft && !videoDraft) || clearing || confirmClear || undoing}
+            disabled={!ready || (!items.length && !draft && !mediaDraft) || clearing || confirmClear || undoing}
             onClick={() => setConfirmClear(true)}><Trash2 size={16}/></button>
         </div>
         {(tool === "draw" || tool === "erase") && <div className="room-board-actions">
@@ -1328,14 +1427,10 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           </select>
         </div>}
         <BoardVideoAudioControls audio={videoAudio} onChange={setVideoAudio}/>
-        {(keptVideo || keptStorageIssue === "remove") && <div className="room-board-kept-video" role="group" aria-label="Vidéo gardée pour le clic droit">
-          {keptVideo ? <>
-            <span title={keptVideo.file.name}>Clic droit · {keptVideo.file.name}</span>
-            <button type="button" className="icon-btn" title="Retirer la vidéo du clic droit" aria-label="Retirer la vidéo du clic droit"
-              onClick={forgetKeptVideo}><X size={15}/></button>
-          </> : <button type="button" className="button secondary" onClick={forgetKeptVideo}>Réessayer d’effacer la vidéo gardée</button>}
-        </div>}
-        {!showPreviewControls && keptFeedback && <span className={keptStorageIssue ? "room-board-kept-notice" : undefined} role="status">{keptFeedback}</span>}
+        <KeptMediaControl storage="vidéo" {...keptVideo}/>
+        <KeptMediaControl storage="image" {...keptImage}/>
+        {[keptVideo, keptImage].map((kept, index) => (!(showPreviewControls && kept === draftKept) && kept.feedback)
+          ? <span key={index} className={kept.issue ? "room-board-kept-notice" : undefined} role="status">{kept.feedback}</span> : null)}
         {undoMessage && <span role="status">{undoMessage}</span>}
     </section>}
     {(uploadStatus || error) && <div className="room-board-transfer" data-deposit-control role={error ? "alert" : "status"}>
