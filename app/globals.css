@@ -1203,12 +1203,17 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   position: absolute; z-index: 32; isolation: isolate; overflow: clip; visibility: hidden;
   container: drawing-stage / size; pointer-events: none;
 }
-.screen-app[data-cinema="true"]:has(.room-drawing-game) :is(.side, .topbar, .playback-dock, .cinema-panel-tools, .add-video, .cinema-interface-shortcut) {
+.screen-app[data-cinema="true"]:has(.room-drawing-game) :is(.topbar, .playback-dock, .cinema-panel-tools, .add-video, .cinema-interface-shortcut) {
   z-index: 33;
 }
-.screen-app:has(.room-drawing-game) :is(.room-board-menu, .room-board-private-actions) { z-index: 34; }
-.screen-app:has(.room-drawing-game) .room-board-transfer { z-index: 35; }
-.screen-app:has(.room-drawing-game) .effect-menu { z-index: 36; }
+.screen-app:has(.room-drawing-game, .room-board:is([data-tool="draw"], [data-tool="erase"])) .room-view .side {
+  z-index: 33;
+}
+.screen-app:has(.room-drawing-game, .room-board:is([data-tool="draw"], [data-tool="erase"])) :is(.room-board-menu, .room-board-private-actions) {
+  z-index: 34;
+}
+.screen-app:has(.room-drawing-game, .room-board:is([data-tool="draw"], [data-tool="erase"])) .room-board-transfer { z-index: 35; }
+.screen-app:has(.room-drawing-game, .room-board:is([data-tool="draw"], [data-tool="erase"])) .effect-menu { z-index: 36; }
 .screen-app[data-cinema="true"]:not([data-cinema-hidden="true"]) .room-drawing-game {
   --drawing-ui-top: max(8px, calc(var(--cinema-top) + 99px - var(--drawing-overlay-top, 0px)));
 }
