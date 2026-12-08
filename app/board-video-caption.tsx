@@ -1,41 +1,46 @@
 "use client";
 
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
-import type { BoardBox } from "@/lib/room-board";
+import { boardScale, type BoardBox } from "@/lib/room-board";
 
-export function BoardVideoCaption({ text, box, angle, viewportAspect }: {
+export function BoardVideoCaption({ text, box: { x, y, w, h }, angle }: {
   text: string;
   box: BoardBox;
   angle: number;
-  viewportAspect: number;
 }) {
   const caption = useRef<HTMLDivElement>(null);
-  const radians = angle * Math.PI / 180;
-  const cosine = Math.abs(Math.cos(radians));
-  const sine = Math.abs(Math.sin(radians));
-  const width = box.w * cosine + box.h * sine / viewportAspect;
-  const height = box.h * cosine + box.w * sine * viewportAspect;
-  const center = box.x + box.w / 2;
-  const bottom = box.y + (box.h + height) / 2;
   const length = Array.from(text.trim().replace(/\s+/gu, " ")).length;
   const fontSize = 184 / Math.max(14, Math.sqrt(length * 20));
 
   useLayoutEffect(() => {
     const element = caption.current;
-    if (!element) return;
-    const measure = () => element.style.setProperty("--caption-height", `${element.offsetHeight}px`);
+    const board = element?.closest<HTMLElement>(".room-board");
+    if (!element || !board) return;
+    const radians = angle * Math.PI / 180;
+    const cosine = Math.cos(radians);
+    const sine = Math.sin(radians);
+    const gap = 4;
+    const measure = () => {
+      const { clientWidth: boardWidth, clientHeight: boardHeight } = board;
+      const { offsetWidth: captionWidth, offsetHeight: captionHeight } = element;
+      const offset = h / boardScale * boardHeight / 2 + gap + captionHeight / 2;
+      const centerX = (x + w / 2) / boardScale * boardWidth - sine * offset;
+      const centerY = (y + h / 2) / boardScale * boardHeight + cosine * offset;
+      const halfWidth = (Math.abs(cosine) * captionWidth + Math.abs(sine) * captionHeight) / 2;
+      const halfHeight = (Math.abs(cosine) * captionHeight + Math.abs(sine) * captionWidth) / 2;
+      const inset = centerX < halfWidth || centerX + halfWidth > boardWidth
+        || centerY < halfHeight || centerY + halfHeight > boardHeight;
+      element.style.setProperty("--caption-height", `${captionHeight}px`);
+      element.toggleAttribute("data-inset", inset);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    observer.observe(board);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [x, y, w, h, angle]);
 
-  return <div ref={caption} className="room-board-video-caption" style={{
-    "--caption-center": `${center / 10}%`,
-    "--caption-bottom": `${bottom / 10}%`,
-    "--caption-width": `clamp(min(144px, calc(100% - 12px)), ${width / 10}%, calc(100% - 12px))`,
-    "--caption-size": `${fontSize}cqw`,
-  } as CSSProperties}>
+  return <div ref={caption} className="room-board-video-caption" style={{ "--caption-size": `${fontSize}cqw` } as CSSProperties}>
     <span>{text}</span>
   </div>;
 }

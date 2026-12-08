@@ -21,6 +21,16 @@ const dialect = new SQLiteSyncDialect();
 const loopingVideo = sql`json_type(${boardItems.data}, '$.loop') IS 'true'`;
 let nextCleanup = 0;
 
+function readVideoOptions(input: Record<string, unknown>) {
+  const { muted, loop, caption } = input;
+  if (muted !== undefined && typeof muted !== "boolean") throw new RequestError(400, "Réglage audio de la vidéo invalide.");
+  if (loop !== undefined && typeof loop !== "boolean") throw new RequestError(400, "Réglage de lecture en boucle invalide.");
+  if (caption !== undefined && (typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength)) {
+    throw new RequestError(400, `La légende doit faire au maximum ${boardVideoCaptionMaxLength} caractères.`);
+  }
+  return { muted, loop, caption: caption?.trim() };
+}
+
 function bucket() {
   if (!env.BUCKET) throw new RequestError(503, "Le stockage des médias du calque est indisponible.");
   return env.BUCKET;
@@ -118,12 +128,17 @@ export async function cleanBoardAssets() {
   }
 }
 
-export async function finishBoardVideoView(code: string, id: string, token: string) {
+export async function finishBoardVideoView(code: string, id: string, token: string, epoch: unknown = 0) {
   await member(code, token);
   if (!boardAssetId.test(id)) throw new RequestError(404, "Média du calque introuvable.");
+  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
+    throw new RequestError(400, "Version de lecture invalide.");
+  }
   const db = getDb();
   const now = Date.now();
-  const videoScope = and(eq(boardItems.id, id), eq(boardItems.code, code), eq(boardItems.kind, "video"), not(loopingVideo));
+  const videoScope = and(eq(boardItems.id, id), eq(boardItems.code, code), eq(boardItems.kind, "video"), not(loopingVideo),
+    sql`json_extract(${boardItems.data}, '$.expiresAt') > ${now}`,
+    sql`coalesce(json_extract(${boardItems.data}, '$.playbackEpoch'), 0) = ${epoch}`);
   const finished = and(videoScope, not(unfinishedViewers(boardItems.code, boardItems.id, now)));
   const mark = dialect.sqlToQuery(sql`
     INSERT OR IGNORE INTO ${boardVideoViews} ("asset_id", "token")
@@ -140,6 +155,55 @@ export async function finishBoardVideoView(code: string, id: string, token: stri
     return db.$client.prepare(statement).bind(...params);
   });
   await db.$client.batch([record, ...queries]);
+}
+
+export async function updateBoardVideoOptions(code: string, id: string, generation: number, input: Record<string, unknown>) {
+  const { muted, loop, caption } = readVideoOptions(input);
+  if (muted === undefined && loop === undefined && caption === undefined) {
+    throw new RequestError(400, "Choisis au moins un réglage à modifier.");
+  }
+  const patch = {
+    ...(muted === undefined ? {} : { muted: muted || null }),
+    ...(loop === undefined ? {} : { loop: loop || null }),
+    ...(caption === undefined ? {} : { caption: caption || null }),
+  };
+  const db = getDb();
+  const now = Date.now();
+  const roomScope = and(eq(rooms.code, code), eq(rooms.boardGeneration, generation));
+  const nextRevision = sql<number>`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
+  const assetScope = and(eq(boardAssets.code, code), eq(boardAssets.id, id), eq(boardAssets.status, "ready"), gt(boardAssets.expiresAt, now));
+  const itemScope = and(eq(boardItems.code, code), eq(boardItems.id, id), eq(boardItems.kind, "video"));
+  const mergedData = sql`json_patch(${boardItems.data}, ${JSON.stringify(patch)})`;
+  const changedLoop = loop ? not(loopingVideo) : loopingVideo;
+  const milliseconds = sql`(json_extract(${boardItems.data}, '$.duration') * 1000)`;
+  const wholeMilliseconds = sql`CAST(${milliseconds} AS INTEGER)`;
+  const expiry = loop ? now + filmLifetime : sql`${now + videoGrace} + ${wholeMilliseconds} + (${milliseconds} > ${wholeMilliseconds})`;
+  const data = loop === undefined ? mergedData : sql`CASE WHEN ${changedLoop}
+    THEN json_set(${mergedData}, '$.expiresAt', ${expiry}, '$.playbackEpoch', ${nextRevision}) ELSE ${mergedData} END`;
+
+  // The new item revision is visible to the remaining statements in this transaction.
+  const changedItem = and(itemScope, eq(boardItems.revision, nextRevision));
+  const changedPlayback = and(changedItem, sql`json_extract(${boardItems.data}, '$.playbackEpoch') = ${nextRevision}`);
+  const newExpiry = sql<number>`(SELECT json_extract(${boardItems.data}, '$.expiresAt') FROM ${boardItems} WHERE ${changedPlayback})`;
+  const [updated, , , clocks] = await db.batch([
+    db.update(boardItems).set({ data, revision: nextRevision }).where(and(itemScope,
+      sql`json_extract(${boardItems.data}, '$.expiresAt') > ${now}`,
+      sql`EXISTS (SELECT 1 FROM ${rooms} WHERE ${roomScope})`,
+      sql`EXISTS (SELECT 1 FROM ${boardAssets} WHERE ${assetScope})`))
+      .returning({ data: boardItems.data, at: boardItems.createdAt }),
+    db.update(boardAssets).set({ expiresAt: newExpiry }).where(and(assetScope, sql`${newExpiry} IS NOT NULL`)),
+    db.delete(boardVideoViews).where(and(eq(boardVideoViews.assetId, id), sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${changedPlayback})`)),
+    db.update(rooms).set({ boardRevision: nextRevision, activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` })
+      .where(and(roomScope, sql`EXISTS (SELECT 1 FROM ${boardItems} WHERE ${changedItem})`))
+      .returning({ generation: rooms.boardGeneration, revision: rooms.boardRevision }),
+  ]);
+  if (updated[0] && clocks[0]) {
+    return { item: { ...JSON.parse(updated[0].data), at: updated[0].at } as BoardVideo & { at: number }, ...clocks[0] };
+  }
+  const current = await db.select({ generation: rooms.boardGeneration }).from(rooms).where(eq(rooms.code, code)).get();
+  if (current?.generation !== generation) throw new RequestError(409, "Le calque a été remis à zéro.");
+  await getAsset(code, id);
+  throw new RequestError(404, "Cette vidéo n’est plus sur le calque.");
 }
 
 export async function startBoardAsset(code: string, token: string, input: Record<string, unknown>) {
@@ -206,13 +270,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
     throw new RequestError(400, "Rotation du média invalide.");
   }
-  const { muted, loop, caption } = input;
-  if (muted !== undefined && typeof muted !== "boolean") throw new RequestError(400, "Réglage audio de la vidéo invalide.");
-  if (loop !== undefined && typeof loop !== "boolean") throw new RequestError(400, "Réglage de lecture en boucle invalide.");
-  if (caption !== undefined && (typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength)) {
-    throw new RequestError(400, `La légende doit faire au maximum ${boardVideoCaptionMaxLength} caractères.`);
-  }
-  const captionText = caption?.trim();
+  const { muted, loop, caption } = readVideoOptions(input);
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -238,7 +296,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...(angle === undefined ? {} : { angle }) };
   const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
     : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry,
-      ...(muted ? { muted } : {}), ...(loop ? { loop } : {}), ...(captionText ? { caption: captionText } : {}) };
+      ...(muted ? { muted } : {}), ...(loop ? { loop } : {}), ...(caption ? { caption } : {}) };
   const expectedData = JSON.stringify(item);
   const db = getDb();
   const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;

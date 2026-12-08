@@ -28,7 +28,7 @@ export async function POST(request: Request, { params }: Context) {
     if (input.action === "access") return await boardAssetAccess(code, id, token);
     if (input.action === "finish") return Response.json(await finishBoardAsset(code, id, token, input), { headers });
     if (input.action === "played") {
-      await finishBoardVideoView(code, id, token);
+      await finishBoardVideoView(code, id, token, input.playbackEpoch);
       return new Response(null, { status: 204, headers });
     }
     throw new RequestError(400, "Action inconnue.");

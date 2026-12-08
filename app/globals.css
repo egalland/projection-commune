@@ -1086,11 +1086,11 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-video { object-fit: fill; pointer-events: none; background: #0b0d16; }
 .room-board-image:not([data-aspect]) .room-board-video { object-fit: contain; }
 .room-board-video-caption {
-  position: absolute; z-index: 4; width: var(--caption-width); container-type: inline-size;
-  left: clamp(6px, calc(var(--caption-center) - var(--caption-width) / 2), calc(100% - var(--caption-width) - 6px));
-  top: clamp(6px, calc(var(--caption-bottom) + 4px), calc(100% - var(--caption-height, 0px) - 6px));
+  position: absolute; z-index: 2; width: max(100%, 144px); max-width: calc(100vw - 12px);
+  left: 50%; top: calc(100% + 4px); translate: -50% 0; container-type: inline-size;
   pointer-events: none; text-align: center;
 }
+.room-board-video-caption[data-inset] { top: max(0px, calc(100% - var(--caption-height) - 4px)); }
 .room-board-video-caption span {
   display: block; width: fit-content; max-width: 100%; margin-inline: auto; padding: .18em .42em;
   color: #fff; background: #101326ea; border-radius: .32em; overflow-wrap: anywhere;
@@ -1115,6 +1115,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-drawing { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
 .room-board-grab, .room-board-handle { position: absolute; padding: 0; border: 0; }
 .room-board-grab { inset: 0; background: transparent; cursor: grab; }
+.room-board-grab[data-open-video] { cursor: pointer; }
+.room-board-grab:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
 .room-board-handle {
   z-index: 3; display: grid; place-items: center; width: 21px; height: 21px; border: 1px solid #17200d;
   border-radius: 4px; background: #dcff87; color: #17200d; line-height: 1;
@@ -1149,6 +1151,9 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 }
 .room-board-private-caption textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
 .room-board-private-actions .button { min-height: 32px; padding-inline: 8px; }
+.room-board-video-settings { min-width: min(235px, calc(100% - 12px)); }
+.room-board-video-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 3px; }
+.room-board-video-settings-head .icon-btn { width: 30px; min-height: 30px; }
 .room-board-kept-video {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 3px; min-width: 0;
 }

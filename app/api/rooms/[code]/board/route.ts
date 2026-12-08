@@ -3,6 +3,7 @@ import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardItems, members, rooms } from "@/db/schema";
 import { boardAssetId, boardImageBytes, boardMaxPoints, boardScale, readBoardAspect, readBoardBox, type BoardItem } from "@/lib/room-board";
+import { updateBoardVideoOptions } from "@/lib/room-board-assets";
 import { presenceWindow } from "@/lib/room-signals";
 import { fail, readInput, RequestError, sessionToken } from "@/lib/rooms";
 
@@ -128,6 +129,11 @@ export async function POST(request: Request, { params }: Context) {
       return Response.json(undone, { headers: { ...headers, "X-Board-Revision": String(clock.revision) } });
     }
     if (typeof id !== "string" || !boardAssetId.test(id)) throw new RequestError(400, "Objet du calque invalide.");
+    if (action === "video-options") {
+      const updated = await updateBoardVideoOptions(code, id, generation, input);
+      return Response.json(updated.item, { headers: { ...headers, "X-Board-Generation": String(updated.generation),
+        "X-Board-Revision": String(updated.revision) } });
+    }
     const scope = and(eq(boardItems.code, code), eq(boardItems.id, id));
     const nextRevision = sql`(SELECT ${rooms.boardRevision} + 1 FROM ${rooms} WHERE ${rooms.code} = ${code})`;
     let mutation: SQL;

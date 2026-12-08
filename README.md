@@ -50,7 +50,9 @@ Dépose une image, un GIF animé ou une vidéo à l’endroit voulu sur le calqu
 
 Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
 
-Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Place, redimensionne ou fais pivoter la vidéo dans l’aperçu privé. Sous l’aperçu, tu peux choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum. Clique ensuite sur **Envoyer**. Le texte suit la vidéo et s’ajuste à sa taille et à la longueur du message.
+Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Place, redimensionne ou fais pivoter la vidéo dans l’aperçu privé. Sous l’aperçu, tu peux choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum. Clique ensuite sur **Envoyer**. Le texte suit la vidéo, pivote avec elle et s’ajuste à sa taille et à la longueur du message.
+
+Clique sur une vidéo déjà envoyée pour rouvrir ses réglages. Modifie le texte, le son pour le salon ou la boucle, puis clique sur **Appliquer**. Le salon reçoit les nouveaux réglages pendant la lecture. Si tu désactives la boucle, la vidéo se termine à la fin du passage en cours.
 
 Une vidéo ordinaire se lance une fois par participant et disparaît à la fin. Une vidéo en boucle reste sur le calque jusqu’à son retrait ou pendant 24 heures au maximum.
 

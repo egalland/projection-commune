@@ -17,6 +17,7 @@ type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number };
 export type BoardImage = BoardMediaFrame & { id: string; kind: "image"; mime?: "image/gif" };
 export type BoardVideo = BoardMediaFrame & {
   id: string; kind: "video"; expiresAt: number; duration: number; muted?: boolean; loop?: boolean; caption?: string;
+  playbackEpoch?: number;
 };
 export type BoardEraser = { id: string; kind: "erase"; points: BoardPoint[]; width: number };
 export type BoardInk = (BoardStroke | BoardEraser) & { gesture?: string };

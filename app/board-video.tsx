@@ -4,7 +4,7 @@ import { Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mediaRequest } from "./file-upload";
 
-type VideoStatus = "loading" | "playing" | "blocked" | "finished" | { error: string };
+type VideoStatus = "loading" | "playing" | "blocked" | { error: string };
 type VideoAudio = { level: number; muted: boolean };
 
 const boardVideoAudioKey = "projection-board-video-audio";
@@ -53,7 +53,7 @@ export function BoardVideoAudioControls({ audio, onChange }: { audio: VideoAudio
   </div>;
 }
 
-export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio, sharedMuted, loop }: {
+export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio, sharedMuted, loop, playbackEpoch }: {
   endpoint: string;
   getToken(): string;
   onFinished(): void;
@@ -61,19 +61,21 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
   audio: VideoAudio;
   sharedMuted: boolean;
   loop: boolean;
+  playbackEpoch: number;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playAttempt = useRef<symbol | null>(null);
   const finished = useRef(false);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState<VideoStatus>("loading");
-  const audioRef = useRef(audio);
+  const settings = useRef({ audio, sharedMuted, playbackEpoch });
 
   const play = useCallback(async (video: HTMLVideoElement) => {
     const attempt = Symbol();
     playAttempt.current = attempt;
-    video.muted = sharedMuted || audioRef.current.muted;
-    video.volume = audioRef.current.level / 100;
+    const { audio, sharedMuted } = settings.current;
+    video.muted = sharedMuted || audio.muted;
+    video.volume = audio.level / 100;
     try {
       await video.play();
       if (attempt === playAttempt.current && !finished.current) setStatus("playing");
@@ -85,17 +87,21 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
         setStatus({ error: "Impossible de lire la vidéo." });
       }
     }
-  }, [sharedMuted]);
+  }, []);
 
   useLayoutEffect(() => {
-    const changed = audioRef.current !== audio;
-    audioRef.current = audio;
+    const previous = settings.current;
+    settings.current = { audio, sharedMuted, playbackEpoch };
+    const newPlayback = finished.current && previous.playbackEpoch !== playbackEpoch;
+    if (newPlayback) finished.current = false;
     const video = videoRef.current;
     if (!video) return;
     video.muted = sharedMuted || audio.muted;
     video.volume = audio.level / 100;
-    if (changed && status === "blocked") void play(video);
-  }, [audio, play, sharedMuted, status]);
+    const changed = previous.audio !== audio || previous.sharedMuted !== sharedMuted;
+    const resume = changed && (status === "blocked" || (status === "playing" && video.paused && !video.ended));
+    if (video.hasAttribute("src") && (newPlayback || resume)) void play(video);
+  }, [audio, play, sharedMuted, playbackEpoch, status]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -129,11 +135,9 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
     if (finished.current) return;
     finished.current = true;
     videoRef.current?.pause();
-    setStatus("finished");
     onFinished();
   }
 
-  if (status === "finished") return null;
   return <div className="room-board-video-player">
     <video ref={videoRef} className="room-board-video" playsInline loop={loop} preload="auto" aria-label="Vidéo temporaire du calque"
       onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
