@@ -1,6 +1,6 @@
 "use client";
 
-import { Diamond, Flower2, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
+import { Diamond, FileVideo, Flower2, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
 import {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
@@ -8,6 +8,7 @@ import {
 import { createPortal } from "react-dom";
 import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCursorSize, maxCursorSize, maxNativeCursorSize, minCursorSize } from "@/lib/cursor-png";
 import { makeCursorPng, nativeCursorCss } from "./cursor-png";
+import type { BoardQuickVideo } from "./room-board";
 import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
@@ -31,7 +32,10 @@ type TogglePreference = "share" | "cursors" | "effects" | "cursorEffects" | "sel
 type EffectPreference = "intensity" | "range" | "videoIntensity" | "videoRange";
 type EffectLevels = { intensity: EffectLevel; range: EffectLevel };
 type EffectOnScreen = RoomEffect & { expires: number; age: number };
-type Menu = { point: SignalPoint | null; video: boolean; left: number; top: number; dialog: HTMLDialogElement | null };
+type Menu = {
+  point: SignalPoint | null; video: boolean; left: number; top: number;
+  x: number; y: number; dialog: HTMLDialogElement | null;
+};
 type Armed = { kinds: EffectKind[]; video: boolean };
 const preferenceContext = createContext<{
   prefs: Prefs;
@@ -383,7 +387,7 @@ function VisualEffect({ effect, intensity, range }: { effect: EffectOnScreen } &
   })}</>;
 }
 
-export function RoomSurface({ code, modalOpen, getToken, children, onError, surfaceRef, cinema, cinemaControls }: {
+export function RoomSurface({ code, modalOpen, getToken, children, onError, surfaceRef, cinema, cinemaControls, quickVideo }: {
   code?: string;
   modalOpen: boolean;
   getToken(): string;
@@ -392,6 +396,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   surfaceRef?: RefObject<HTMLDivElement | null>;
   cinema?: boolean;
   cinemaControls?: boolean;
+  quickVideo?: BoardQuickVideo | null;
 }) {
   const main = useRef<HTMLDivElement>(null);
   const connectSurface = useCallback((element: HTMLDivElement | null) => {
@@ -779,7 +784,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     opener.current = trigger;
     const dialog = target instanceof Element ? target.closest<HTMLDialogElement>("dialog[open]") : null;
     if (point) setSelected([]);
-    setMenu({ point, video, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
+    setMenu({ point, video, x, y, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
   }
 
   function contextualEffects(event: MouseEvent<HTMLElement>) {
@@ -876,6 +881,15 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     }}>
     <div className="effect-menu-heading"><b>{menu.video ? "Effets sur la vidéo" : menu.point ? "Effets à cet endroit" : "Choisir les effets"}</b>
       <button className="icon-btn" type="button" aria-label="Fermer la palette" onClick={closeMenu}><X size={17}/></button></div>
+    {menu.point && !menu.dialog && quickVideo && <button className="button secondary effect-quick-video" type="button"
+      aria-label="Envoyer la vidéo prête" aria-description={quickVideo.muted ? `${quickVideo.label}, sans son` : quickVideo.label}
+      onClick={() => {
+        closeMenu();
+        quickVideo.sendAt(menu.x, menu.y);
+      }}>
+      <FileVideo size={18} aria-hidden="true"/>
+      <span><b>Envoyer la vidéo prête</b><small>{quickVideo.label}{quickVideo.muted ? " · sans son" : ""}</small></span>
+    </button>}
     {menu.video && <EffectDisplaySettings video/>}
     <div className="effect-grid">
       {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>

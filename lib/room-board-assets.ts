@@ -201,6 +201,8 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
     throw new RequestError(400, "Rotation du média invalide.");
   }
+  const muted = input.muted;
+  if (muted !== undefined && typeof muted !== "boolean") throw new RequestError(400, "Réglage audio de la vidéo invalide.");
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -225,7 +227,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   const expiry = isGif ? null : now + Math.ceil((duration as number) * 1000) + videoGrace;
   const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...(angle === undefined ? {} : { angle }) };
   const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
-    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry };
+    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry, ...(muted ? { muted } : {}) };
   const expectedData = JSON.stringify(item);
   const db = getDb();
   const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;

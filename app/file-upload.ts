@@ -3,6 +3,7 @@ import { boardMediaPath, type BoardBox, type BoardImage, type BoardVideo } from 
 import type { Snapshot } from "@/lib/projection";
 
 type Options = { method?: string; body?: Blob | object; signal?: AbortSignal };
+type BoardPlacement = { box: BoardBox; aspect: number; angle?: number; generation: number; duration?: number; muted?: boolean };
 class MediaError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -45,7 +46,7 @@ export async function uploadFilm(
 }
 
 export async function uploadBoardMedia(
-  code: string, token: string, file: File, placement: { box: BoardBox; aspect: number; angle?: number; generation: number; duration?: number },
+  code: string, token: string, file: File, placement: BoardPlacement,
   signal: AbortSignal, onProgress: (sent: number) => void,
 ): Promise<BoardImage | BoardVideo> {
   const { id } = await mediaRequest<{ id: string }>(boardMediaPath(code), token, {
@@ -56,7 +57,7 @@ export async function uploadBoardMedia(
 
 async function uploadParts<T>(
   path: string, token: string, file: File, signal: AbortSignal, onProgress: (sent: number) => void,
-  placement: { box?: BoardBox; aspect?: number; angle?: number; generation?: number; duration?: number },
+  placement: Partial<BoardPlacement>,
 ): Promise<T> {
   const parts: { partNumber: number; etag: string }[] = [];
   try {

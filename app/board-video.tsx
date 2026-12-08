@@ -53,12 +53,13 @@ export function BoardVideoAudioControls({ audio, onChange }: { audio: VideoAudio
   </div>;
 }
 
-export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio }: {
+export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio, sharedMuted }: {
   endpoint: string;
   getToken(): string;
   onFinished(): void;
   onAspect?(aspect: number): void;
   audio: VideoAudio;
+  sharedMuted: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playAttempt = useRef<symbol | null>(null);
@@ -70,7 +71,7 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
   const play = useCallback(async (video: HTMLVideoElement) => {
     const attempt = Symbol();
     playAttempt.current = attempt;
-    video.muted = audioRef.current.muted;
+    video.muted = sharedMuted || audioRef.current.muted;
     video.volume = audioRef.current.level / 100;
     try {
       await video.play();
@@ -83,17 +84,17 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
         setStatus({ error: "Impossible de lire la vidéo." });
       }
     }
-  }, []);
+  }, [sharedMuted]);
 
   useLayoutEffect(() => {
     const changed = audioRef.current !== audio;
     audioRef.current = audio;
     const video = videoRef.current;
     if (!video) return;
-    video.muted = audio.muted;
+    video.muted = sharedMuted || audio.muted;
     video.volume = audio.level / 100;
     if (changed && status === "blocked") void play(video);
-  }, [audio, play, status]);
+  }, [audio, play, sharedMuted, status]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -146,7 +147,7 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
       {status === "loading" && <span role="status">Chargement de la vidéo…</span>}
       {status === "blocked" && <button type="button" onClick={() => {
         if (videoRef.current) void play(videoRef.current);
-      }}>{audio.muted ? "Lancer sans son" : "Lire avec le son"}</button>}
+      }}>{sharedMuted || audio.muted ? "Lancer sans son" : "Lire avec le son"}</button>}
       {typeof status === "object" && <>
         <span role="alert">{status.error}</span>
         <button type="button" onClick={() => { setStatus("loading"); setRetry((count) => count + 1); }}>Réessayer</button>

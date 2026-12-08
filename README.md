@@ -50,9 +50,11 @@ Dépose une image, un GIF animé ou une vidéo à l’endroit voulu sur le calqu
 
 Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
 
-Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Une fois la vidéo choisie, place-la et ajuste sa taille ou sa rotation dans l’aperçu privé, puis clique sur **Envoyer**. La vidéo apparaît alors dans le salon, se lance une fois pour chaque participant et disparaît à la fin.
+Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Place, redimensionne ou fais pivoter la vidéo dans l’aperçu privé. Choisis **Sans son pour tout le salon** si tu veux qu’elle soit muette chez tous les participants, puis clique sur **Envoyer** sous l’aperçu. La vidéo se lance une fois par participant et disparaît à la fin.
 
-Dans **Calque partagé**, les commandes de volume et de sourdine agissent sur toutes les vidéos du calque dans ton onglet. Le réglage s’applique dès le lancement des prochaines vidéos. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon ton réglage.
+Clique sur **Garder pour le clic droit** pour avoir une vidéo prête pendant ta visite dans le salon. Fais ensuite un clic droit à l’endroit voulu et choisis **Envoyer la vidéo prête** dans la palette d’effets. L’envoi reprend la taille, la rotation et l’option de son préparées. Tu peux renvoyer la même vidéo ou la remplacer par une autre.
+
+Dans **Calque partagé**, le volume et la sourdine personnels s’appliquent aux vidéos envoyées avec du son, y compris les suivantes. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon le réglage de la vidéo et le tien.
 
 ## Partager un film avec VLC direct
 
