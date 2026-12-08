@@ -53,13 +53,14 @@ export function BoardVideoAudioControls({ audio, onChange }: { audio: VideoAudio
   </div>;
 }
 
-export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio, sharedMuted }: {
+export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio, sharedMuted, loop }: {
   endpoint: string;
   getToken(): string;
   onFinished(): void;
   onAspect?(aspect: number): void;
   audio: VideoAudio;
   sharedMuted: boolean;
+  loop: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playAttempt = useRef<symbol | null>(null);
@@ -134,11 +135,11 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, aud
 
   if (status === "finished") return null;
   return <div className="room-board-video-player">
-    <video ref={videoRef} className="room-board-video" playsInline preload="auto" aria-label="Vidéo temporaire du calque"
+    <video ref={videoRef} className="room-board-video" playsInline loop={loop} preload="auto" aria-label="Vidéo temporaire du calque"
       onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
         if (videoWidth && videoHeight) onAspect?.(videoWidth / videoHeight);
       }}
-      onEnded={finish} onError={(event) => {
+      onEnded={loop ? undefined : finish} onError={(event) => {
         if (!event.currentTarget.hasAttribute("src") || finished.current) return;
         playAttempt.current = null;
         setStatus({ error: "Impossible de lire la vidéo." });

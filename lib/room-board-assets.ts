@@ -3,9 +3,9 @@ import { and, eq, gt, isNull, lte, not, or, sql, type SQLWrapper } from "drizzle
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { getDb } from "@/db";
 import { boardAssets, boardItems, boardVideoViews, members, rooms } from "@/db/schema";
-import { filmPartSize } from "./film-format";
+import { filmLifetime, filmPartSize } from "./film-format";
 import {
-  boardAssetId, boardAssetType, boardGifBytes, boardMediaPath, boardVideoBytes, boardVideoMaxSeconds,
+  boardAssetId, boardAssetType, boardGifBytes, boardMediaPath, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
   readBoardAspect, readBoardBox, type BoardImage, type BoardVideo,
 } from "./room-board";
 import { presenceWindow } from "./room-signals";
@@ -18,6 +18,7 @@ const videoGrace = 60 * 1000;
 const maxPending = 3;
 const noCache = { "Cache-Control": "private, no-store" };
 const dialect = new SQLiteSyncDialect();
+const loopingVideo = sql`json_type(${boardItems.data}, '$.loop') IS 'true'`;
 let nextCleanup = 0;
 
 function bucket() {
@@ -70,8 +71,12 @@ function unfinishedViewers(code: SQLWrapper, id: SQLWrapper, now: number) {
 }
 
 function cleanupCondition(now: number) {
+  const loopExists = sql`EXISTS (
+    SELECT 1 FROM ${boardItems} WHERE ${boardItems.code} = ${boardAssets.code} AND ${boardItems.id} = ${boardAssets.id}
+      AND ${loopingVideo}
+  )`;
   return or(eq(boardAssets.status, "deleting"), lte(boardAssets.expiresAt, now),
-    and(eq(boardAssets.status, "ready"), not(eq(boardAssets.mime, "image/gif")),
+    and(eq(boardAssets.status, "ready"), not(eq(boardAssets.mime, "image/gif")), not(loopExists),
       not(unfinishedViewers(boardAssets.code, boardAssets.id, now))),
     and(eq(boardAssets.status, "ready"), sql`NOT EXISTS (
       SELECT 1 FROM ${boardItems} WHERE ${boardItems.code} = ${boardAssets.code} AND ${boardItems.id} = ${boardAssets.id}
@@ -118,7 +123,7 @@ export async function finishBoardVideoView(code: string, id: string, token: stri
   if (!boardAssetId.test(id)) throw new RequestError(404, "Média du calque introuvable.");
   const db = getDb();
   const now = Date.now();
-  const videoScope = and(eq(boardItems.id, id), eq(boardItems.code, code), eq(boardItems.kind, "video"));
+  const videoScope = and(eq(boardItems.id, id), eq(boardItems.code, code), eq(boardItems.kind, "video"), not(loopingVideo));
   const finished = and(videoScope, not(unfinishedViewers(boardItems.code, boardItems.id, now)));
   const mark = dialect.sqlToQuery(sql`
     INSERT OR IGNORE INTO ${boardVideoViews} ("asset_id", "token")
@@ -201,8 +206,13 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
     throw new RequestError(400, "Rotation du média invalide.");
   }
-  const muted = input.muted;
+  const { muted, loop, caption } = input;
   if (muted !== undefined && typeof muted !== "boolean") throw new RequestError(400, "Réglage audio de la vidéo invalide.");
+  if (loop !== undefined && typeof loop !== "boolean") throw new RequestError(400, "Réglage de lecture en boucle invalide.");
+  if (caption !== undefined && (typeof caption !== "string" || caption.length > boardVideoCaptionMaxLength)) {
+    throw new RequestError(400, `La légende doit faire au maximum ${boardVideoCaptionMaxLength} caractères.`);
+  }
+  const captionText = caption?.trim();
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -224,10 +234,11 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   if (object.size !== asset.size) throw new RequestError(409, "Le fichier transféré est incomplet.");
 
   const now = Date.now();
-  const expiry = isGif ? null : now + Math.ceil((duration as number) * 1000) + videoGrace;
+  const expiry = isGif ? null : now + (loop ? filmLifetime : Math.ceil((duration as number) * 1000) + videoGrace);
   const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...(angle === undefined ? {} : { angle }) };
   const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
-    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry, ...(muted ? { muted } : {}) };
+    : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry,
+      ...(muted ? { muted } : {}), ...(loop ? { loop } : {}), ...(captionText ? { caption: captionText } : {}) };
   const expectedData = JSON.stringify(item);
   const db = getDb();
   const pending = `"id" = ? AND "code" = ? AND "status" = 'pending' AND "expires_at" > ?`;

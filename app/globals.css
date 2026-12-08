@@ -1085,6 +1085,17 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-video-player { position: relative; }
 .room-board-video { object-fit: fill; pointer-events: none; background: #0b0d16; }
 .room-board-image:not([data-aspect]) .room-board-video { object-fit: contain; }
+.room-board-video-caption {
+  position: absolute; z-index: 4; width: var(--caption-width); container-type: inline-size;
+  left: clamp(6px, calc(var(--caption-center) - var(--caption-width) / 2), calc(100% - var(--caption-width) - 6px));
+  top: clamp(6px, calc(var(--caption-bottom) + 4px), calc(100% - var(--caption-height, 0px) - 6px));
+  pointer-events: none; text-align: center;
+}
+.room-board-video-caption span {
+  display: block; width: fit-content; max-width: 100%; margin-inline: auto; padding: .18em .42em;
+  color: #fff; background: #101326ea; border-radius: .32em; overflow-wrap: anywhere;
+  font-size: clamp(.6875rem, var(--caption-size), 4.5rem); font-weight: 720; line-height: 1.15;
+}
 .room-board-video-status {
   position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center;
   gap: 5px; padding: 4px; background: #10132685; color: #f0f3ff; font-size: 12px;
@@ -1122,6 +1133,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 }
 .room-board-private-actions {
   position: absolute; z-index: 6; display: grid; gap: 5px; width: max-content; max-width: calc(100% - 12px);
+  max-height: calc(100% - 12px); overflow: auto;
   padding: 6px; border: 1px solid #5b6285; border-radius: 8px; background: #131626fa; color: #f0f3ff;
   font-size: 13px; box-shadow: 0 8px 24px #0007; pointer-events: auto;
 }
@@ -1129,11 +1141,19 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding-inline: 3px; cursor: pointer;
 }
 .room-board-private-actions input { accent-color: var(--lime); cursor: pointer; }
+.room-board-private-options { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.room-board-private-actions .room-board-private-caption { display: grid; gap: 3px; cursor: default; }
+.room-board-private-caption textarea {
+  width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid #5b6285; border-radius: 5px;
+  resize: none; background: #101326; color: inherit; font: inherit; line-height: 1.25;
+}
+.room-board-private-caption textarea:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
 .room-board-private-actions .button { min-height: 32px; padding-inline: 8px; }
 .room-board-kept-video {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 3px; min-width: 0;
 }
 .room-board-kept-video span { overflow: hidden; max-width: 220px; text-overflow: ellipsis; white-space: nowrap; }
+.room-board-kept-notice { max-width: 250px; padding-inline: 3px; color: #f1d4a0; }
 .room-board-menu {
   position: fixed; z-index: 12; top: 66px; right: 8px; width: max-content;
   max-width: calc(100vw - 12px); max-height: calc(100dvh - 12px); overflow: auto;

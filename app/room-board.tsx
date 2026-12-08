@@ -1,19 +1,21 @@
 "use client";
 
 import { Eye, EyeOff, Eraser, FileVideo, ImagePlus, Move, Pencil, Pipette, RotateCw, Trash2, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { filmType } from "@/lib/film-format";
 import { fitBoardBox, resizeBoardBox, type BoardResizeAxis } from "@/lib/board-transform";
-import { boardColors, boardGifBytes, boardImageBytes, boardMaxPoints, boardMediaPath, boardScale, boardVideoBytes, boardVideoMaxSeconds,
+import { boardColors, boardGifBytes, boardImageBytes, boardMaxPoints, boardMediaPath, boardScale, boardVideoBytes, boardVideoCaptionMaxLength, boardVideoMaxSeconds,
   type BoardBox, type BoardImage, type BoardInk, type BoardItem, type BoardPoint, type BoardSnapshot, type BoardVideo } from "@/lib/room-board";
 import { mediaRequest, uploadBoardMedia } from "./file-upload";
 import { BoardVideoAudioControls, BoardVideoPlayer, useBoardVideoAudio } from "./board-video";
+import { BoardVideoCaption } from "./board-video-caption";
 import { pastedImageBox, useBoardImagePaste } from "./board-image-paste";
+import { loadKeptBoardVideo, removeKeptBoardVideo, saveKeptBoardVideo, type PreparedBoardVideo } from "./kept-board-video";
 
 type Mode = "view" | "draw" | "image" | "erase";
 type Visual = BoardImage | BoardVideo;
-type PreparedVideo = Pick<BoardVideo, "box" | "angle" | "duration"> & { aspect: number; file: File; muted: boolean };
-type VideoDraft = PreparedVideo & { kind: "video-draft"; id: string; src: string };
+type VideoDraft = PreparedBoardVideo & { kind: "video-draft"; id: string; src: string };
+type KeptStorageIssue = "load" | "save" | "remove";
 export type BoardQuickVideo = { code: string; label: string; muted: boolean; sendAt(clientX: number, clientY: number): void };
 type Transformable = Visual | VideoDraft;
 type ImageAction = "move" | BoardResizeAxis | "rotate";
@@ -33,6 +35,11 @@ function mergeItems(previous: BoardItem[], incoming: BoardItem[]) {
 }
 
 const visibilityKey = "projection-board-visible";
+const keptStorageMessage: Record<KeptStorageIssue, string> = {
+  load: "La vidéo enregistrée ne peut pas être retrouvée dans ce navigateur.",
+  save: "Vidéo gardée dans cet onglet seulement. L’enregistrement dans le navigateur a échoué.",
+  remove: "La vidéo a été retirée de cet onglet. Réessaie d’effacer sa copie enregistrée.",
+};
 
 function placed(box: BoardBox, dx: number, dy: number): BoardBox {
   return { ...box, x: clamp(box.x + dx, 0, boardScale - box.w), y: clamp(box.y + dy, 0, boardScale - box.h) };
@@ -41,8 +48,8 @@ function placed(box: BoardBox, dx: number, dy: number): BoardBox {
 const isVisual = (item: BoardItem): item is Visual => item.kind === "image" || item.kind === "video";
 const gifFile = (file: File) => /\.gif$/i.test(file.name);
 
-function videoPlacement({ box, aspect, angle, duration, muted }: PreparedVideo) {
-  return { box, aspect, angle, duration, muted };
+function videoPlacement({ box, aspect, angle, duration, muted, loop, caption }: PreparedBoardVideo) {
+  return { box, aspect, angle, duration, muted, loop, caption };
 }
 
 function readVideoMetadata(url: string, signal: AbortSignal) {
@@ -193,6 +200,8 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const previewVideo = useRef<HTMLDivElement>(null);
   const previewControls = useRef<HTMLDivElement>(null);
   const quickSend = useRef<BoardQuickVideo["sendAt"]>(null);
+  const keptVersion = useRef(0);
+  const storedVideoPresent = useRef<boolean | null>(null);
   const dropDepth = useRef(0);
   const gesture = useRef<Gesture | null>(null);
   const clock = useRef({ generation: -1, revision: -1 });
@@ -240,12 +249,15 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const [items, setItems] = useState<BoardItem[]>([]);
   const [draft, setDraft] = useState<BoardItem | null>(null);
   const [videoDraft, setVideoDraft] = useState<VideoDraft | null>(null);
-  const [keptVideo, setKeptVideo] = useState<PreparedVideo | null>(null);
+  const [keptVideo, setKeptVideo] = useState<PreparedBoardVideo | null>(null);
+  const [keptStorageIssue, setKeptStorageIssue] = useState<KeptStorageIssue | null>(null);
+  const [keptSaveStatus, setKeptSaveStatus] = useState<"saving" | "saved" | null>(null);
   const [videoAudio, setVideoAudio] = useBoardVideoAudio();
   const [selected, setSelected] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
   const [dropActive, setDropActive] = useState(false);
   const [finishedVideos, setFinishedVideos] = useState<Record<string, number>>({});
+  const [closedLoops, setClosedLoops] = useState<Set<string>>(() => new Set());
   const [legacyVideoAspects, setLegacyVideoAspects] = useState<Record<string, number>>({});
   const [viewportAspect, setViewportAspect] = useState(1);
   const [error, setError] = useState("");
@@ -254,6 +266,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const [undoing, setUndoing] = useState(false);
   const [undoMessage, setUndoMessage] = useState("");
   const showPreviewControls = shown && Boolean(videoDraft) && !uploadStatus;
+  const keptFeedback = keptStorageIssue ? keptStorageMessage[keptStorageIssue]
+    : keptSaveStatus === "saving" ? "Enregistrement dans ce navigateur…"
+    : keptSaveStatus === "saved" ? "Vidéo gardée dans ce navigateur" : "";
   const tool = open && shown && ready && !confirmClear && !clearing && !undoing ? mode : "view";
   const requestUndo = useEffectEvent(() => { void undoBoard(); });
 
@@ -307,6 +322,18 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     quickSend.current = sendKeptVideo;
   });
   useEffect(() => {
+    let active = true;
+    const version = keptVersion.current;
+    void loadKeptBoardVideo(code).then((video) => {
+      if (!active) return;
+      storedVideoPresent.current = Boolean(video);
+      if (version === keptVersion.current) setKeptVideo(video);
+    }, () => {
+      if (active && version === keptVersion.current) setKeptStorageIssue("load");
+    });
+    return () => { active = false; };
+  }, [code]);
+  useEffect(() => {
     onQuickVideoChange?.(keptVideo ? { code, label: keptVideo.file.name, muted: keptVideo.muted,
       sendAt: (clientX, clientY) => quickSend.current?.(clientX, clientY) } : null);
   }, [code, keptVideo, onQuickVideoChange]);
@@ -342,6 +369,16 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   function updateVideoDraft(next: VideoDraft) {
     videoDraftRef.current = next;
     setVideoDraft(next);
+  }
+
+  function updateVideoDraftFrame({ id, box, aspect, angle }: VideoDraft) {
+    const current = videoDraftRef.current;
+    if (current?.id === id) updateVideoDraft({ ...current, box, aspect, angle });
+  }
+
+  function updateVideoDraftOptions(options: Partial<Pick<VideoDraft, "muted" | "loop" | "caption">>) {
+    const current = videoDraftRef.current;
+    if (current) updateVideoDraft({ ...current, ...options });
   }
 
   function discardVideoDraft() {
@@ -392,7 +429,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   const rememberFinished = useCallback((videos: BoardVideo[]) => {
     setFinishedVideos((previous) => {
-      const pending = videos.filter((video) => !previous[video.id]);
+      const pending = videos.filter((video) => !video.loop && !previous[video.id]);
       if (!pending.length) return previous;
       const next = Object.fromEntries(Object.entries(previous).filter(([, until]) => until > Date.now()));
       for (const video of pending) next[video.id] = video.expiresAt;
@@ -403,12 +440,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   function finishVideo(video: BoardVideo) {
     setSelected((current) => current === video.id ? "" : current);
-    rememberFinished([video]);
+    if (video.loop) setClosedLoops((previous) => new Set(previous).add(video.id));
+    else rememberFinished([video]);
   }
 
   useEffect(() => {
     if (shown) return;
-    const videos = items.filter((item): item is BoardVideo => item.kind === "video" && item.expiresAt > Date.now());
+    const videos = items.filter((item): item is BoardVideo => item.kind === "video" && !item.loop && item.expiresAt > Date.now());
     if (videos.length) rememberFinished(videos);
   }, [items, shown, rememberFinished]);
 
@@ -698,7 +736,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     }
     if (JSON.stringify(active.image) === JSON.stringify(previousImage)) return;
     active.changed = true;
-    if (active.image.kind === "video-draft") updateVideoDraft(active.image);
+    if (active.image.kind === "video-draft") updateVideoDraftFrame(active.image);
     else {
       setDraft(active.image);
       publishGesture(active);
@@ -752,7 +790,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         if (duration > boardVideoMaxSeconds) throw new Error("Choisis une vidéo de deux heures maximum.");
         if (controller.signal.aborted || stopped.current || generation !== clock.current.generation) return;
         const id = crypto.randomUUID();
-        updateVideoDraft({ kind: "video-draft", id, file, src: previewUrl, duration, muted: false,
+        updateVideoDraft({ kind: "video-draft", id, file, src: previewUrl, duration, muted: false, loop: false, caption: "",
           box: mediaBox(bounds, width, height, 340, target), aspect: mediaAspect(width, height) });
         previewUrl = "";
         onOpen();
@@ -806,7 +844,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   useBoardImagePaste(ready, (file) => { void addMedia(file, undefined, true); });
 
-  async function sharePreparedVideo(current: PreparedVideo, draftId?: string) {
+  async function sharePreparedVideo(current: PreparedBoardVideo, draftId?: string) {
     if (uploading.current || !ready || confirmClear || clearing || undoing) return;
     if (draftId && gesture.current && "image" in gesture.current && gesture.current.image.id === draftId) gesture.current = null;
     const { file } = current;
@@ -841,7 +879,33 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   function keepVideoDraft() {
     const current = videoDraftRef.current;
-    if (current) setKeptVideo({ ...videoPlacement(current), file: current.file });
+    if (!current || keptSaveStatus === "saving") return;
+    const version = ++keptVersion.current;
+    const video = { ...videoPlacement(current), file: current.file };
+    setKeptVideo(video);
+    setKeptStorageIssue(null);
+    setKeptSaveStatus("saving");
+    void saveKeptBoardVideo(code, video).then(() => {
+      if (stopped.current) return;
+      storedVideoPresent.current = true;
+      if (version === keptVersion.current) setKeptSaveStatus("saved");
+    }, () => {
+      if (stopped.current || version !== keptVersion.current) return;
+      setKeptSaveStatus(null);
+      setKeptStorageIssue("save");
+    });
+  }
+
+  function forgetKeptVideo() {
+    const version = ++keptVersion.current;
+    setKeptVideo(null);
+    setKeptStorageIssue(null);
+    setKeptSaveStatus(null);
+    void removeKeptBoardVideo(code).then(() => {
+      if (!stopped.current) storedVideoPresent.current = false;
+    }, () => {
+      if (!stopped.current && version === keptVersion.current && storedVideoPresent.current !== false) setKeptStorageIssue("remove");
+    });
   }
 
   function sendKeptVideo(clientX: number, clientY: number) {
@@ -941,14 +1005,15 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       : action === "rotate" ? { ...image, angle: normalAngle((image.angle ?? 0) + (dx || dy) * 5) }
       : resizeMedia(image, dx * 15, dy * 15, action, event.shiftKey, viewportAspect);
     if (updated === image) return;
-    if (updated.kind === "video-draft") updateVideoDraft(updated);
+    if (updated.kind === "video-draft") updateVideoDraftFrame(updated);
     else void save(image.id, "move", { box: updated.box, ...(action === "rotate" ? { angle: updated.angle }
       : action === "move" ? {} : { aspect: updated.aspect }) });
   }
 
   const visuals = items.filter(isVisual);
   const now = Date.now();
-  const videos = visuals.filter((item): item is BoardVideo => item.kind === "video" && item.expiresAt > now && !finishedVideos[item.id]);
+  const videos = visuals.filter((item): item is BoardVideo => item.kind === "video" && item.expiresAt > now
+    && !finishedVideos[item.id] && !closedLoops.has(item.id));
   const nextExpiry = videos.reduce((earliest, video) => Math.min(earliest, video.expiresAt), Infinity);
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return;
@@ -981,13 +1046,13 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         const canTransform = editable && (!privatePreview || !uploadStatus);
         const editing = canTransform && image.id === selected;
         const description = image.kind === "image" ? "l’image" : "la vidéo";
-        return <div key={image.id} ref={privatePreview ? previewVideo : undefined} className="room-board-image" data-board-image data-selected={editing || undefined}
+        return <Fragment key={image.id}><div ref={privatePreview ? previewVideo : undefined} className="room-board-image" data-board-image data-selected={editing || undefined}
           data-board-video-draft={privatePreview || undefined}
           data-aspect={Boolean(visibleImage.aspect || legacyVideoAspects[image.id]) || undefined}
           style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%`, "--board-angle": `${angle}deg` } as CSSProperties}>
           {privatePreview ? <video className="room-board-video" src={image.src} muted playsInline preload="auto" aria-label="Aperçu vidéo privé"/>
             : image.kind === "video" ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}
-              audio={videoAudio} sharedMuted={image.muted === true}
+              audio={videoAudio} sharedMuted={image.muted === true} loop={image.loop === true}
               onAspect={image.aspect ? undefined : (aspect) => setLegacyVideoAspects((previous) => ({ ...previous, [image.id]: aspect }))}/>
               : <BoardRaster endpoint={endpoint} asset={image.mime === "image/gif" ? boardMediaPath(code, image.id) : undefined}
                 id={image.id} getToken={getToken}/>}
@@ -1011,22 +1076,31 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
               <span aria-hidden="true">{axis === "width" ? "↔" : axis === "height" ? "↕" : "↘"}</span>
             </button>)}
           </>}
-        </div>;
+        </div>
+          {image.kind === "video" && image.caption && <BoardVideoCaption text={image.caption} box={box} angle={angle} viewportAspect={viewportAspect}/>}
+        </Fragment>;
       })}
       <BoardDrawing ink={ink}/>
       {showPreviewControls && videoDraft && <div ref={previewControls} className="room-board-private-actions"
         role="group" aria-label="Aperçu privé de la vidéo" data-deposit-control
         onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
-        <label><input type="checkbox" checked={videoDraft.muted} onChange={(event) => {
-          const current = videoDraftRef.current;
-          if (current) updateVideoDraft({ ...current, muted: event.currentTarget.checked });
-        }}/> Sans son pour tout le salon</label>
+        <div className="room-board-private-options">
+          <label><input type="checkbox" checked={videoDraft.muted}
+            onChange={(event) => updateVideoDraftOptions({ muted: event.currentTarget.checked })}/> Sans son pour tout le salon</label>
+          <label><input type="checkbox" checked={videoDraft.loop}
+            onChange={(event) => updateVideoDraftOptions({ loop: event.currentTarget.checked })}/> Lire en boucle</label>
+        </div>
+        <label className="room-board-private-caption">Texte sous la vidéo
+          <textarea maxLength={boardVideoCaptionMaxLength} rows={2} placeholder="Facultatif" value={videoDraft.caption}
+            onChange={(event) => updateVideoDraftOptions({ caption: event.currentTarget.value })}/>
+        </label>
         <div className="room-board-actions">
           <button type="button" className="button secondary" title={keptVideo ? "Remplacer la vidéo gardée" : undefined}
-            onClick={keepVideoDraft}>Garder pour le clic droit</button>
+            disabled={keptSaveStatus === "saving"} onClick={keepVideoDraft}>Garder pour le clic droit</button>
           <button type="button" className="button secondary" onClick={discardVideoDraft}>Annuler la préparation</button>
           <button type="button" className="button primary" disabled={confirmClear || clearing || undoing} onClick={sendVideoDraft}>Envoyer</button>
         </div>
+        {keptFeedback && <span className={keptStorageIssue ? "room-board-kept-notice" : undefined} role="status">{keptFeedback}</span>}
       </div>}
       {dropActive && <div className="room-board-drop-hint" aria-hidden="true">Dépose le média ici</div>}
     </div>
@@ -1080,11 +1154,14 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           </select>
         </div>}
         <BoardVideoAudioControls audio={videoAudio} onChange={setVideoAudio}/>
-        {keptVideo && <div className="room-board-kept-video" role="group" aria-label="Vidéo gardée pour le clic droit">
-          <span title={keptVideo.file.name}>Clic droit · {keptVideo.file.name}</span>
-          <button type="button" className="icon-btn" title="Retirer la vidéo du clic droit" aria-label="Retirer la vidéo du clic droit"
-            onClick={() => setKeptVideo(null)}><X size={15}/></button>
+        {(keptVideo || keptStorageIssue === "remove") && <div className="room-board-kept-video" role="group" aria-label="Vidéo gardée pour le clic droit">
+          {keptVideo ? <>
+            <span title={keptVideo.file.name}>Clic droit · {keptVideo.file.name}</span>
+            <button type="button" className="icon-btn" title="Retirer la vidéo du clic droit" aria-label="Retirer la vidéo du clic droit"
+              onClick={forgetKeptVideo}><X size={15}/></button>
+          </> : <button type="button" className="button secondary" onClick={forgetKeptVideo}>Réessayer d’effacer la vidéo gardée</button>}
         </div>}
+        {!showPreviewControls && keptFeedback && <span className={keptStorageIssue ? "room-board-kept-notice" : undefined} role="status">{keptFeedback}</span>}
         {undoMessage && <span role="status">{undoMessage}</span>}
     </section>}
     {(uploadStatus || error) && <div className="room-board-transfer" data-deposit-control role={error ? "alert" : "status"}>

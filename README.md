@@ -50,9 +50,11 @@ Dépose une image, un GIF animé ou une vidéo à l’endroit voulu sur le calqu
 
 Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
 
-Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Place, redimensionne ou fais pivoter la vidéo dans l’aperçu privé. Choisis **Sans son pour tout le salon** si tu veux qu’elle soit muette chez tous les participants, puis clique sur **Envoyer** sous l’aperçu. La vidéo se lance une fois par participant et disparaît à la fin.
+Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Place, redimensionne ou fais pivoter la vidéo dans l’aperçu privé. Sous l’aperçu, tu peux choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum. Clique ensuite sur **Envoyer**. Le texte suit la vidéo et s’ajuste à sa taille et à la longueur du message.
 
-Clique sur **Garder pour le clic droit** pour avoir une vidéo prête pendant ta visite dans le salon. Fais ensuite un clic droit à l’endroit voulu et choisis **Envoyer la vidéo prête** dans la palette d’effets. L’envoi reprend la taille, la rotation et l’option de son préparées. Tu peux renvoyer la même vidéo ou la remplacer par une autre.
+Une vidéo ordinaire se lance une fois par participant et disparaît à la fin. Une vidéo en boucle reste sur le calque jusqu’à son retrait ou pendant 24 heures au maximum.
+
+Clique sur **Garder pour le clic droit** pour conserver une vidéo dans ce navigateur pour ce salon. Elle est disponible après un rechargement ou quand tu reviens dans le salon. Fais un clic droit à l’endroit voulu et choisis **Envoyer la vidéo prête** dans la palette d’effets. L’envoi reprend le cadre, le son, la boucle et le texte préparés. Le raccourci est privé et garde une seule vidéo par salon. Pour la remplacer, garde une autre vidéo. Pour l’effacer du navigateur, utilise **Retirer la vidéo du clic droit** dans le calque.
 
 Dans **Calque partagé**, le volume et la sourdine personnels s’appliquent aux vidéos envoyées avec du son, y compris les suivantes. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon le réglage de la vidéo et le tien.
 

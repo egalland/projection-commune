@@ -3,7 +3,8 @@ import { boardMediaPath, type BoardBox, type BoardImage, type BoardVideo } from 
 import type { Snapshot } from "@/lib/projection";
 
 type Options = { method?: string; body?: Blob | object; signal?: AbortSignal };
-type BoardPlacement = { box: BoardBox; aspect: number; angle?: number; generation: number; duration?: number; muted?: boolean };
+type BoardPlacement = { box: BoardBox; aspect: number; angle?: number; generation: number; duration?: number }
+  & Pick<BoardVideo, "muted" | "loop" | "caption">;
 class MediaError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }

@@ -5,6 +5,7 @@ export const boardMaxPoints = 256;
 export const boardGifBytes = 25_000_000;
 export const boardVideoBytes = 150_000_000;
 export const boardVideoMaxSeconds = 2 * 60 * 60;
+export const boardVideoCaptionMaxLength = 240;
 export const boardAssetId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const boardImageBytes = 240 * 1024;
 export const boardColors = ["#dcff87", "#ffffff", "#ff8ac4", "#86dbff", "#ffb46f"] as const;
@@ -14,7 +15,9 @@ export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
 type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number };
 export type BoardImage = BoardMediaFrame & { id: string; kind: "image"; mime?: "image/gif" };
-export type BoardVideo = BoardMediaFrame & { id: string; kind: "video"; expiresAt: number; duration: number; muted?: boolean };
+export type BoardVideo = BoardMediaFrame & {
+  id: string; kind: "video"; expiresAt: number; duration: number; muted?: boolean; loop?: boolean; caption?: string;
+};
 export type BoardEraser = { id: string; kind: "erase"; points: BoardPoint[]; width: number };
 export type BoardInk = (BoardStroke | BoardEraser) & { gesture?: string };
 export type BoardItem = (BoardInk | BoardImage | BoardVideo) & { at?: number };
