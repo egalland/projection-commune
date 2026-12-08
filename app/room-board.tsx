@@ -1083,7 +1083,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       <BoardDrawing ink={ink}/>
       {showPreviewControls && videoDraft && <div ref={previewControls} className="room-board-private-actions"
         role="group" aria-label="Aperçu privé de la vidéo" data-deposit-control
-        onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+        onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => {
+          if (event.target instanceof Element && event.target.closest("textarea, input")) event.stopPropagation();
+        }}>
         <div className="room-board-private-options">
           <label><input type="checkbox" checked={videoDraft.muted}
             onChange={(event) => updateVideoDraftOptions({ muted: event.currentTarget.checked })}/> Sans son pour tout le salon</label>

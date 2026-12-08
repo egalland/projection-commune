@@ -459,7 +459,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .signal-settings input::after { display: block; content: ""; height: 15px; width: 15px; margin: 3px; border-radius: 50%; background: #b6adc4; transition: transform .18s ease; }
 .signal-settings input:checked { background: #503c70; border-color: var(--violet); }
 .signal-settings input:checked::after { transform: translateX(17px); background: var(--violet); }
-.effect-menu { position: fixed; z-index: 10; width: min(344px, calc(100vw - 16px)); max-height: min(352px, calc(100dvh - 16px)); overflow: auto; padding: 10px; background: #211a2d; border: 1px solid #514063; border-radius: 12px; box-shadow: 0 7px 25px #0008; }
+.effect-menu { position: fixed; z-index: 13; width: min(344px, calc(100vw - 16px)); max-height: min(352px, calc(100dvh - 16px)); overflow: auto; padding: 10px; background: #211a2d; border: 1px solid #514063; border-radius: 12px; box-shadow: 0 7px 25px #0008; }
 .effect-menu-heading, .effect-menu-actions { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
 .effect-menu-heading { padding-left: 3px; margin-bottom: 5px; }
 .effect-menu-heading .icon-btn { width: 30px; height: 30px; }
