@@ -1087,7 +1087,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   position: absolute; inset: 0; z-index: 1; pointer-events: none;
   transform: perspective(max(760px, 100vw, 100vh)) rotateX(var(--board-tilt-x, 0deg)) rotateY(var(--board-tilt-y, 0deg));
 }
-.room-board-image img { display: block; width: 100%; height: 100%; object-fit: fill; opacity: var(--board-image-opacity, 1); pointer-events: none; }
+.room-board-media-visual :is(img, .room-board-video) { opacity: var(--board-media-opacity, 1); }
+.room-board-image img { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
 .room-board-video-player, .room-board-video { display: block; width: 100%; height: 100%; }
 .room-board-video-player { position: relative; }
 .room-board-video { object-fit: fill; pointer-events: none; background: #0b0d16; }

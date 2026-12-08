@@ -123,8 +123,8 @@ const isMediaDraft = (item: Transformable): item is MediaDraft => item.kind === 
 const isVideo = (item: Transformable): item is BoardVideo | VideoDraft => item.kind === "video" || item.kind === "video-draft";
 const gifFile = (file: File) => /\.gif$/i.test(file.name) || file.type === "image/gif";
 
-function videoPlacement({ box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption }: PreparedBoardVideo) {
-  return { box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption };
+function videoPlacement({ box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption, opacity }: PreparedBoardVideo) {
+  return { box, aspect, angle, tiltX, tiltY, duration, muted, loop, caption, opacity };
 }
 
 function imagePlacement({ box, aspect, angle, tiltX, tiltY, caption, lifetime, opacity }: PreparedBoardImage) {
@@ -135,7 +135,7 @@ function mediaOptions(media: Transformable): MediaOptions {
   return { muted: isVideo(media) && media.muted === true, loop: isVideo(media) && media.loop === true, caption: media.caption ?? "",
     tiltX: media.tiltX ?? 0, tiltY: media.tiltY ?? 0,
     lifetime: media.kind === "image-draft" ? media.lifetimeText : media.kind === "image" && media.lifetime ? String(media.lifetime) : "",
-    opacity: isVideo(media) ? 1 : media.opacity ?? 1 };
+    opacity: media.opacity ?? 1 };
 }
 
 function replaceMediaPatch(patches: Map<string, MediaPatch>, id: string, patch?: MediaPatch) {
@@ -164,6 +164,7 @@ function BoardMediaOptionFields({ value, onChange, disabled, video }: {
   value: MediaOptions; onChange<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]): void; disabled?: boolean; video: boolean;
 }) {
   const opacity = Math.round(value.opacity * 100);
+  const opacityLabel = video ? "Opacité de la vidéo" : "Opacité de l’image";
   return <>
     {video ? <div className="room-board-private-options">
       <label><input type="checkbox" checked={value.muted} disabled={disabled}
@@ -176,12 +177,12 @@ function BoardMediaOptionFields({ value, onChange, disabled, video }: {
         onChange={(event) => onChange("lifetime", event.currentTarget.value)}/>
     </label>}
     <div className="room-board-media-tilt">
-      {!video && <label><span>Opacité de l’image</span>
-        <input type="range" min="0" max="100" step="1" aria-label="Opacité de l’image"
+      <label><span>{opacityLabel}</span>
+        <input type="range" min="0" max="100" step="1" aria-label={opacityLabel}
           aria-valuetext={`${opacity} %`} value={opacity} disabled={disabled}
           onChange={(event) => onChange("opacity", event.currentTarget.valueAsNumber / 100)}/>
         <output aria-hidden="true">{opacity}%</output>
-      </label>}
+      </label>
       {([['tiltX', 'Inclinaison horizontale'], ['tiltY', 'Inclinaison verticale']] as const).map(([axis, label]) =>
         <label key={axis}><span>{label}</span><input type="range" min="-180" max="180" step="1" aria-label={label}
           aria-valuetext={`${value[axis]} °`} value={value[axis]} disabled={disabled}
@@ -1423,8 +1424,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         const settingsLabel = "Modifier les réglages de " + description;
         const tiltX = (settingsAttached ? displayedMediaOptions?.tiltX : undefined) ?? visibleImage.tiltX ?? 0;
         const tiltY = (settingsAttached ? displayedMediaOptions?.tiltY : undefined) ?? visibleImage.tiltY ?? 0;
-        const pendingOpacity = pendingMediaOptions.get(image.id)?.opacity;
-        const imageOpacity = isVideo(visibleImage) ? undefined : pendingOpacity ?? visibleImage.opacity;
+        const opacity = pendingMediaOptions.get(image.id)?.opacity ?? visibleImage.opacity;
         return <div key={image.id} ref={privatePreview ? previewVideo : settingsAttached ? settingsVideo : undefined}
           className="room-board-image" data-board-image data-selected={editing || undefined}
           data-board-video-draft={image.kind === "video-draft" || undefined}
@@ -1434,7 +1434,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           data-aspect={Boolean(visibleImage.aspect || legacyVideoAspects[image.id]) || undefined}
           style={{ left: `${box.x / 10}%`, top: `${box.y / 10}%`, width: `${box.w / 10}%`, height: `${box.h / 10}%`, "--board-angle": `${angle}deg` } as CSSProperties}>
           <div className="room-board-media-visual" style={{ "--board-tilt-x": `${tiltX}deg`, "--board-tilt-y": `${tiltY}deg`,
-            "--board-image-opacity": imageOpacity } as CSSProperties}>
+            "--board-media-opacity": opacity } as CSSProperties}>
             {image.kind === "video-draft" ? <video className="room-board-video" src={image.src} muted playsInline preload="auto" aria-label="Aperçu vidéo privé"/>
               : image.kind === "image-draft" ? <img src={image.src} alt="Aperçu privé de l’image" draggable={false}/>
               : image.kind === "video" ? <BoardVideoPlayer endpoint={boardMediaPath(code, image.id)} getToken={getToken} onFinished={() => finishVideo(image)}

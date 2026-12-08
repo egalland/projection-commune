@@ -54,9 +54,9 @@ Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, 
 
 Sous une image ou un GIF, tu peux ajouter un texte de 240 caractères maximum. Le texte suit les rotations du média et s’ajuste à sa taille et à la longueur du message. Le réglage **Opacité de l’image** va de 0 à 100 % et s’affiche chez toi pendant le réglage. Le salon reçoit la valeur quand tu cliques sur **Envoyer** ou **Appliquer**. Laisse la **Durée d’affichage en secondes** vide pour garder l’image jusqu’à son retrait. Saisis de 1 à 100 000 secondes pour qu’elle disparaisse automatiquement. Clique sur l’image une fois envoyée, modifie ses réglages et clique sur **Appliquer**. Si tu changes la durée, le compte à rebours repart au moment de l’application.
 
-Les GIF gardent leur animation pendant leur affichage. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Sous l’aperçu, tu peux choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum qui suit ses rotations.
+Les GIF gardent leur animation pendant leur affichage. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Sous l’aperçu, tu peux régler l’**Opacité de la vidéo** de 0 à 100 %, choisir **Sans son pour tout le salon**, activer **Lire en boucle** et écrire un **Texte sous la vidéo** de 240 caractères maximum qui suit ses rotations.
 
-Clique sur une vidéo déjà envoyée pour rouvrir ses réglages. Modifie le texte, le son pour le salon ou la boucle, puis clique sur **Appliquer**. Le salon reçoit les nouveaux réglages pendant la lecture. Si tu désactives la boucle, la vidéo se termine à la fin du passage en cours.
+Clique sur une vidéo déjà envoyée pour rouvrir ses réglages. Modifie l’opacité, le texte, le son pour le salon ou la boucle, puis clique sur **Appliquer**. Tu vois l’opacité chez toi pendant le réglage, et le salon reçoit la valeur à la validation. La vidéo continue de jouer quand tu modifies son opacité. Si tu désactives la boucle, la vidéo se termine à la fin du passage en cours.
 
 Clique à côté du menu d’une image ou d’une vidéo du calque pour le fermer. Clique à nouveau sur le média pour retrouver ses réglages en cours. Un média en préparation garde aussi sa position.
 

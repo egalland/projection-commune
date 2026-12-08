@@ -14,9 +14,9 @@ export const boardColors = ["#dcff87", "#ffffff", "#ff8ac4", "#86dbff", "#ffb46f
 export type BoardPoint = [number, number];
 export type BoardBox = { x: number; y: number; w: number; h: number };
 export type BoardStroke = { id: string; kind: "stroke"; points: BoardPoint[]; color: string; width: number };
-type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number; tiltX?: number; tiltY?: number };
+type BoardMediaFrame = { box: BoardBox; angle?: number; aspect?: number; tiltX?: number; tiltY?: number; opacity?: number };
 export type BoardImage = BoardMediaFrame & {
-  id: string; kind: "image"; mime?: "image/gif"; caption?: string; lifetime?: number; expiresAt?: number; opacity?: number;
+  id: string; kind: "image"; mime?: "image/gif"; caption?: string; lifetime?: number; expiresAt?: number;
 };
 export type BoardVideo = BoardMediaFrame & {
   id: string; kind: "video"; expiresAt: number; duration: number; muted?: boolean; loop?: boolean; caption?: string;
