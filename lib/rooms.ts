@@ -69,6 +69,14 @@ function youtubeClip(clip: Clip) {
   return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch;
 }
 
+function rememberYoutubePlayback(state: Salon) {
+  const clip = state.current;
+  if (state.playback.playing === true && clip && youtubeClip(clip) && videoId.test(clip.id)
+    && !state.watchedYoutubeIds.includes(clip.id)) {
+    state.watchedYoutubeIds.push(clip.id);
+  }
+}
+
 function canControlPlayback(state: Salon, host: boolean) {
   return host || state.control === "all" || Boolean(state.current?.file || state.current?.direct || state.current?.twitch || clipStream(state.current));
 }
@@ -91,6 +99,9 @@ function parseState(raw: string): Salon {
   state.playback.rate ??= 1;
   state.rates ??= [1];
   state.preferredRate ??= 1;
+  state.watchedYoutubeIds ??= [];
+  // The legacy history also contains cued clips that never played.
+  rememberYoutubePlayback(state);
   const now = Date.now();
   const available = (clip: Clip) => !clip.file || clip.file.expiresAt > now;
   state.queue = state.queue.filter(available);
@@ -152,7 +163,7 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
   const code = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const state: Salon = {
     title, current: null, playback: { position: 0, playing: false, changed: now, rate: 1 },
-    queue: [], playlist: [], history: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
+    queue: [], playlist: [], history: [], watchedYoutubeIds: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
   };
   const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now, activeAt: now, listed: input.listed === true };
   await db.batch([
@@ -542,6 +553,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const latest = attempt === 0 ? room : await roomRow(code);
     const state = parseState(latest.state);
     if (!apply(state, input, token, own.name, latest.host === token, clip, direct, titles)) return snapshot(latest, token, state);
+    rememberYoutubePlayback(state);
     const version = latest.version + 1;
     const now = Date.now();
     const write = await db.update(rooms).set({

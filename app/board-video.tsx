@@ -1,7 +1,7 @@
 "use client";
 
 import { Volume2, VolumeX } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mediaRequest } from "./file-upload";
 
 type VideoStatus = "loading" | "playing" | "blocked" | "finished" | { error: string };
@@ -25,18 +25,46 @@ function readAudio(): VideoAudio {
   return lastAudio;
 }
 
-export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
+export function useBoardVideoAudio() {
+  const [audio, setAudio] = useState(readAudio);
+  function changeAudio(next: VideoAudio) {
+    setAudio(next);
+    lastAudio = next;
+    try { window.sessionStorage.setItem(boardVideoAudioKey, JSON.stringify(next)); } catch {}
+  }
+  return [audio, changeAudio] as const;
+}
+
+export function BoardVideoAudioControls({ audio, onChange }: { audio: VideoAudio; onChange(next: VideoAudio): void }) {
+  const volume = audio.muted ? 0 : audio.level;
+  const label = audio.muted ? "Rétablir le son des vidéos du calque" : "Couper le son des vidéos du calque";
+  return <div className="room-board-video-audio" role="group" aria-label="Son des vidéos du calque" data-deposit-control
+    onContextMenu={(event) => event.stopPropagation()}>
+    <button className="icon-btn" type="button" aria-label={label} title={label}
+      onClick={() => onChange({ ...audio, muted: !audio.muted })}>
+      {audio.muted ? <VolumeX size={15} aria-hidden="true"/> : <Volume2 size={15} aria-hidden="true"/>}
+    </button>
+    <label htmlFor="board-video-volume">Son des vidéos</label>
+    <input id="board-video-volume" type="range" min="0" max="100" step="1" value={volume} aria-label="Volume des vidéos du calque"
+      aria-valuetext={`${volume} %`} onChange={(event) => {
+        const level = Number(event.currentTarget.value);
+        onChange(level ? { level, muted: false } : { ...audio, muted: true });
+      }}/>
+  </div>;
+}
+
+export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect, audio }: {
   endpoint: string;
   getToken(): string;
   onFinished(): void;
   onAspect?(aspect: number): void;
+  audio: VideoAudio;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playAttempt = useRef<symbol | null>(null);
   const finished = useRef(false);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState<VideoStatus>("loading");
-  const [audio, setAudio] = useState(readAudio);
   const audioRef = useRef(audio);
 
   const play = useCallback(async (video: HTMLVideoElement) => {
@@ -56,6 +84,16 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
       }
     }
   }, []);
+
+  useLayoutEffect(() => {
+    const changed = audioRef.current !== audio;
+    audioRef.current = audio;
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = audio.muted;
+    video.volume = audio.level / 100;
+    if (changed && status === "blocked") void play(video);
+  }, [audio, play, status]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -85,22 +123,6 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
     };
   }, [endpoint, getToken, play, retry]);
 
-  function changeAudio(next: VideoAudio) {
-    audioRef.current = next;
-    setAudio(next);
-    lastAudio = next;
-    try {
-      window.sessionStorage.setItem(boardVideoAudioKey, JSON.stringify(next));
-    } catch {
-      // The next clip can still use the in-memory preference.
-    }
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = next.muted;
-    video.volume = next.level / 100;
-    if (status === "blocked") void play(video);
-  }
-
   function finish() {
     if (finished.current) return;
     finished.current = true;
@@ -110,8 +132,6 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
   }
 
   if (status === "finished") return null;
-  const volume = audio.muted ? 0 : audio.level;
-  const audioButtonLabel = audio.muted ? "Rétablir le son de la vidéo" : "Couper le son de la vidéo";
   return <div className="room-board-video-player">
     <video ref={videoRef} className="room-board-video" playsInline preload="auto" aria-label="Vidéo temporaire du calque"
       onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
@@ -133,17 +153,5 @@ export function BoardVideoPlayer({ endpoint, getToken, onFinished, onAspect }: {
       </>}
       <button type="button" onClick={finish}>Fermer la vidéo</button>
     </div>}
-    <div className="room-board-video-audio" role="group" aria-label="Son de la vidéo du calque" data-deposit-control
-      onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
-      <button type="button" aria-label={audioButtonLabel} title={audioButtonLabel}
-        onClick={() => changeAudio({ ...audio, muted: !audio.muted })}>
-        {audio.muted ? <VolumeX size={15} aria-hidden="true"/> : <Volume2 size={15} aria-hidden="true"/>}
-      </button>
-      <input type="range" min="0" max="100" step="1" value={volume} aria-label="Volume de la vidéo" aria-valuetext={`${volume} %`}
-        onChange={(event) => {
-          const level = Number(event.currentTarget.value);
-          changeAudio(level ? { level, muted: false } : { ...audio, muted: true });
-        }}/>
-    </div>
   </div>;
 }

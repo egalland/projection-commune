@@ -74,6 +74,7 @@ a { color: var(--accent); }
 .clip-source[data-source="prime"] { background: #152939; color: #9de0ff; }
 .clip-source[data-source="netflix"] { background: #3a202a; color: #ffb9c3; }
 .clip-source[data-source="twitch"] { background: #352453; color: #dfc5ff; }
+.clip-source[data-source="watched"] { background: #232b3c; color: #e2e8fa; }
 .row-actions { display: flex; gap: 3px; }
 .row-actions button { min-width: 29px; padding: 4px 5px; }
 #status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }

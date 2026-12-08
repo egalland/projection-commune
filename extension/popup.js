@@ -62,6 +62,7 @@ function render(room, linked = false) {
   if (signature === displayed) return;
   displayed = signature;
   empty.hidden = room.entries.length > 0;
+  const watchedVideos = new Set(room.watchedYoutubeIds);
   const rows = room.entries.map((clip, index) => {
     const row = document.createElement("li");
     const title = document.createElement("div");
@@ -80,6 +81,13 @@ function render(room, linked = false) {
       badge.className = "clip-source";
       badge.dataset.source = clip.provider;
       badge.textContent = providerLabels[clip.provider];
+      title.append(source ? " " : document.createElement("br"), badge);
+    }
+    if (clip.youtube && watchedVideos.has(clip.id)) {
+      const badge = document.createElement("span");
+      badge.className = "clip-source";
+      badge.dataset.source = "watched";
+      badge.textContent = "Déjà lancée dans ce salon";
       title.append(source ? " " : document.createElement("br"), badge);
     }
     if (clip.key === room.currentKey) {

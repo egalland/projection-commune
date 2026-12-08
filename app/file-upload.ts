@@ -45,7 +45,7 @@ export async function uploadFilm(
 }
 
 export async function uploadBoardMedia(
-  code: string, token: string, file: File, placement: { box: BoardBox; aspect: number; generation: number; duration?: number },
+  code: string, token: string, file: File, placement: { box: BoardBox; aspect: number; angle?: number; generation: number; duration?: number },
   signal: AbortSignal, onProgress: (sent: number) => void,
 ): Promise<BoardImage | BoardVideo> {
   const { id } = await mediaRequest<{ id: string }>(boardMediaPath(code), token, {
@@ -56,7 +56,7 @@ export async function uploadBoardMedia(
 
 async function uploadParts<T>(
   path: string, token: string, file: File, signal: AbortSignal, onProgress: (sent: number) => void,
-  placement: { box?: BoardBox; aspect?: number; generation?: number; duration?: number },
+  placement: { box?: BoardBox; aspect?: number; angle?: number; generation?: number; duration?: number },
 ): Promise<T> {
   const parts: { partNumber: number; etag: string }[] = [];
   try {

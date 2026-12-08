@@ -197,6 +197,10 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
   }
   const aspect = readBoardAspect(input.aspect);
   if (input.aspect !== undefined && aspect === null) throw new RequestError(400, "Proportions du média invalides.");
+  const angle = input.angle;
+  if (angle !== undefined && (typeof angle !== "number" || !Number.isInteger(angle) || angle < -180 || angle > 180)) {
+    throw new RequestError(400, "Rotation du média invalide.");
+  }
   const list = input.parts;
   if (!Array.isArray(list) || list.length !== Math.ceil(asset.size / filmPartSize)
       || !list.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string" && /^[\x21-\x7e]{1,512}$/.test(part.etag))) {
@@ -219,7 +223,7 @@ export async function finishBoardAsset(code: string, id: string, token: string, 
 
   const now = Date.now();
   const expiry = isGif ? null : now + Math.ceil((duration as number) * 1000) + videoGrace;
-  const visual = { id, box, ...(aspect === null ? {} : { aspect }) };
+  const visual = { id, box, ...(aspect === null ? {} : { aspect }), ...(angle === undefined ? {} : { angle }) };
   const item: BoardImage | BoardVideo = expiry === null ? { ...visual, kind: "image", mime: "image/gif" }
     : { ...visual, kind: "video", duration: duration as number, expiresAt: expiry };
   const expectedData = JSON.stringify(item);

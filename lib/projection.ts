@@ -31,6 +31,7 @@ export type Salon = {
   queue: Clip[];
   playlist: Clip[];
   history: Clip[];
+  watchedYoutubeIds: string[];
   messages: Conversation[];
   reactions: Reaction[];
   control: "all" | "host";

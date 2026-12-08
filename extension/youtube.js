@@ -1,6 +1,8 @@
 (() => {
   const button = document.createElement("button");
   button.className = "projection-extension-add";
+  const watchedLabel = "Déjà lancée dans ce salon";
+  const watchBadge = makeWatchedBadge();
   const tileLinks = [
     "a#thumbnail[href]", "a.yt-lockup-view-model__content-image[href]", "a.ytLockupViewModelContentImage[href]",
     "a.shortsLockupViewModelHostEndpoint[href]", "a.reel-item-endpoint[href]", "a[href]:has(yt-thumbnail-view-model)",
@@ -9,6 +11,7 @@
   const mediaSelector = "ytd-thumbnail, yt-thumbnail-view-model, #thumbnail, #inline-player, ytd-moving-thumbnail-renderer";
   const titleLinks = "a#video-title-link[href], a#video-title[href], a.yt-lockup-metadata-view-model__title[href], a.yt-lockup-metadata-view-model__title-link[href], a.ytLockupMetadataViewModelTitle[href]";
   const previewSelector = "ytd-video-preview";
+  const ownTileControls = ".projection-extension-thumbnail, .projection-extension-watched";
   const tiles = new Map();
   let activeTile;
   let preview;
@@ -21,11 +24,13 @@
   let refreshing = false;
   const pending = new Set();
   let addedVideos = new Set();
+  let watchedVideos = new Set();
 
   function acceptPlaylist(next) {
     if (room && next?.code === room.code && next.version < room.version) return;
     room = next;
     addedVideos = new Set(next?.entries.filter((entry) => entry.youtube).map((entry) => entry.id));
+    watchedVideos = new Set(next?.watchedYoutubeIds);
     scheduleMount();
   }
 
@@ -54,6 +59,19 @@
     control.title = label;
     control.disabled = Boolean(video && (pending.has(video) || (checked && room?.canEdit === false)));
     control.toggleAttribute("data-pending", Boolean(video && pending.has(video)));
+  }
+
+  function makeWatchedBadge(className = "") {
+    const badge = document.createElement("span");
+    badge.className = "projection-extension-watched";
+    if (className) badge.classList.add(className);
+    badge.textContent = watchedLabel;
+    badge.hidden = true;
+    return badge;
+  }
+
+  function renderWatchedBadge(badge, video, available = true) {
+    badge.toggleAttribute("hidden", !(available && video && watchedVideos.has(video)));
   }
 
   function videoFromUrl(value) {
@@ -117,14 +135,17 @@
     const video = videoFromUrl(location.href);
     if (!video) {
       button.remove();
+      watchBadge.remove();
       return;
     }
     const actions = document.querySelector("ytd-watch-flexy:not([hidden]) ytd-watch-metadata #actions #top-level-buttons-computed")
       ?? document.querySelector("ytd-watch-flexy:not([hidden]) ytd-watch-metadata #actions");
     const parent = actions ?? document.body;
     button.classList.toggle("projection-extension-floating", !actions);
-    if (button.parentElement !== parent) parent.append(button);
+    watchBadge.classList.toggle("projection-extension-watched-floating", !actions);
+    if (button.parentElement !== parent || watchBadge.parentElement !== parent) parent.append(button, watchBadge);
     renderButton(button, video);
+    renderWatchedBadge(watchBadge, video);
   }
 
   function visibleBounds(element) {
@@ -134,7 +155,7 @@
   }
 
   function positionTile(tile) {
-    const { host, control } = tile;
+    const { host, control, badge } = tile;
     const bounds = visibleBounds(host);
     const thumb = visibleBounds(tile.link)
       ?? Array.from(host.querySelectorAll(mediaSelector), visibleBounds).find(Boolean);
@@ -142,15 +163,21 @@
       tile.offset = {
         left: thumb.left - bounds.left + host.scrollLeft - host.clientLeft + 6,
         top: thumb.top - bounds.top + host.scrollTop - host.clientTop + 6,
+        width: thumb.width,
+        height: thumb.height,
       };
     }
     const offset = tile.offset;
     const video = tileVideo(tile);
     control.hidden = !bounds || !offset || !video;
     renderButton(control, video);
+    renderWatchedBadge(badge, video, Boolean(bounds && offset));
     if (offset) {
       control.style.left = `${offset.left}px`;
       control.style.top = `${offset.top}px`;
+      badge.style.left = `${offset.left}px`;
+      badge.style.top = `${offset.top + offset.height - 12}px`;
+      badge.style.maxWidth = `${offset.width - 12}px`;
     }
   }
 
@@ -176,10 +203,12 @@
     }
 
     for (const [host, tile] of tiles) {
-      if (host.isConnected && tile.control.parentElement === host && (linksByHost.has(host) || tileVideo(tile))) continue;
+      if (host.isConnected && tile.control.parentElement === host && tile.badge.parentElement === host
+        && (linksByHost.has(host) || tileVideo(tile))) continue;
       resize.unobserve(host);
       resize.unobserve(tile.link);
       tile.control.remove();
+      tile.badge.remove();
       host.classList.remove("projection-extension-thumbnail-host");
       tiles.delete(host);
       if (activeTile === tile) activeTile = undefined;
@@ -191,9 +220,10 @@
         positionHost(host);
         const control = document.createElement("button");
         control.className = "projection-extension-thumbnail";
-        tile = { host, link, card, control };
+        const badge = makeWatchedBadge("projection-extension-watched-tile");
+        tile = { host, link, card, control, badge };
         installAddButton(control, () => tileVideo(tile));
-        host.append(control);
+        host.append(control, badge);
         tiles.set(host, tile);
         resize.observe(host);
         resize.observe(link);
@@ -222,10 +252,11 @@
 
   function updatePreview() {
     const host = document.querySelector(previewSelector);
-    if (preview && (preview.host !== host || preview.control.parentElement !== host)) {
+    if (preview && (preview.host !== host || preview.control.parentElement !== host || preview.badge.parentElement !== host)) {
       previewChanges.disconnect();
       resize.unobserve(preview.host);
       preview.control.remove();
+      preview.badge.remove();
       preview = undefined;
     }
     if (!host) return;
@@ -233,15 +264,18 @@
       positionHost(host);
       const control = document.createElement("button");
       control.className = "projection-extension-thumbnail projection-extension-preview";
+      const badge = makeWatchedBadge("projection-extension-watched-preview");
       installAddButton(control, () => previewVideo(host));
-      host.append(control);
-      preview = { host, control };
+      host.append(control, badge);
+      preview = { host, control, badge };
       resize.observe(host);
       previewChanges.observe(host, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
     }
     const video = previewVideo(host);
-    preview.control.hidden = !visibleBounds(host) || !video;
+    const visible = Boolean(visibleBounds(host));
+    preview.control.hidden = !visible || !video;
     renderButton(preview.control, video);
+    renderWatchedBadge(preview.badge, video, visible);
   }
 
   function mount() {
@@ -270,12 +304,12 @@
     const toolbarMissing = videoFromUrl(location.href) && (!button.isConnected || button.parentElement === document.body);
     if (changes.some((change) => {
       const target = change.target;
-      if (!(target instanceof Element) || target.closest(".projection-extension-thumbnail")) return false;
+      if (!(target instanceof Element) || target.closest(ownTileControls)) return false;
       if (change.type === "attributes") {
         return target.matches(tileLinks) || target.matches(titleLinks) || tiles.has(target) || Boolean(target.closest(previewSelector));
       }
       if (target.closest(previewSelector) && [...change.addedNodes, ...change.removedNodes]
-        .some((node) => node instanceof Element && !node.classList.contains("projection-extension-thumbnail"))) return true;
+        .some((node) => node instanceof Element && !node.matches(ownTileControls))) return true;
       return [...change.addedNodes, ...change.removedNodes].some((node) => node instanceof Element &&
         (node.matches(tileLinks) || node.querySelector(tileLinks) || node.matches(previewSelector) || node.querySelector(previewSelector)
           || node.matches(titleLinks) || node.querySelector(titleLinks)

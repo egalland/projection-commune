@@ -9,6 +9,8 @@ L’extension associe Chrome, Edge ou Brave à un salon La commune pour ajouter 
 
 Une coche signale toute vidéo déjà présente dans la playlist du salon, quelle que soit sa provenance. Clique sur la coche pour retirer la vidéo. Un même titre YouTube est ajouté une seule fois.
 
+La pastille **Déjà lancée dans ce salon** rappelle qu’une vidéo a déjà été lancée dans le salon associé. Elle apparaît sur la vidéo, sa miniature ou l’entrée de playlist de l’extension. Le bouton d’ajout reste disponible.
+
 Chaque participant associe son extension au même salon. Les ajouts n’interrompent pas la lecture en cours. Les modifications de la playlist sont visibles dans le salon et dans l’extension. Lorsqu’on retire le titre en cours, le lecteur sélectionne le suivant s’il existe.
 
 Les nouveaux titres sont marqués **Extension**, **Ajout dans le salon** ou **Playlist YouTube** selon leur provenance.

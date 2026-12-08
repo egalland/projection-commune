@@ -22,6 +22,8 @@ Quand YouTube fournit des chapitres, leurs repères et le titre du chapitre en c
 
 Le bouton affiche une coche sur les vidéos déjà présentes, même ajoutées depuis le salon. Reclique sur la coche pour retirer une vidéo.
 
+Depuis l’extension **1.6.0**, le badge **Déjà lancée dans ce salon** signale un titre YouTube qui a déjà démarré dans le salon associé. Il s’affiche même si la vidéo a été retirée de la playlist ou si la lecture a été interrompue en cours de route. Tu peux toujours la rajouter.
+
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 
 ## Regarder Prime Video ou Netflix ensemble
@@ -44,9 +46,13 @@ Sur une petite fenêtre, agrandis le lecteur ou utilise **Ouvrir sur Twitch**. L
 
 Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Le crayon et la gomme désactivent la sélection de médias et de texte pendant le geste. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
 
-Dépose une image, un GIF animé ou une vidéo directement à l’endroit voulu sur le calque, ou ajoute un fichier depuis les outils du calque. Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations sont partagées en direct et le média garde ses proportions quand la taille de la fenêtre change, même après un étirement.
+Dépose une image, un GIF animé ou une vidéo à l’endroit voulu sur le calque, ou ajoute un fichier depuis ses outils. Tu peux aussi coller une capture d’écran avec **Ctrl+V** ou **⌘V** depuis le salon. La capture est centrée à sa taille d’origine dans la limite de la fenêtre et réduite proportionnellement si elle déborde. Les captures suivent les mêmes limites et la même compression que les autres images.
 
-Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Pour chaque participant, elles se lancent une seule fois puis disparaissent à la fin. Le bouton de son et la jauge de volume sur la vidéo n’agissent que dans ton onglet et ton réglage s’applique aussi aux prochaines vidéos du calque. Tu peux envoyer une nouvelle vidéo pendant que d’autres participants terminent les précédentes. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon ton réglage.
+Clique sur un média pour afficher ses poignées. Déplace-le, fais-le pivoter, étire sa largeur ou sa hauteur séparément, ou attrape le coin pour modifier les deux. Maintiens **Maj** au coin pour garder les proportions. La croix retire l’élément. Les transformations des médias envoyés sont partagées en direct et leurs proportions tiennent compte de la taille de chaque fenêtre.
+
+Les GIF gardent leur animation jusqu’à leur retrait. Les vidéos temporaires acceptent les fichiers MP4, M4V et WebM jusqu’à 150 Mo si le navigateur peut les décoder. Une fois la vidéo choisie, place-la et ajuste sa taille ou sa rotation dans l’aperçu privé, puis clique sur **Envoyer**. La vidéo apparaît alors dans le salon, se lance une fois pour chaque participant et disparaît à la fin.
+
+Dans **Calque partagé**, les commandes de volume et de sourdine agissent sur toutes les vidéos du calque dans ton onglet. Le réglage s’applique dès le lancement des prochaines vidéos. Si le navigateur demande une interaction, clique sur **Lire avec le son** ou **Lancer sans son**, selon ton réglage.
 
 ## Partager un film avec VLC direct
 
