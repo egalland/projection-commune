@@ -2,7 +2,7 @@ import { and, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import { drawingGames, members } from "@/db/schema";
 import {
-  drawingGameRevealMs, drawingGameRoundMs, drawingGameRounds, drawingGameScale, drawingGameStrokePoints,
+  drawingGameChoiceMs, drawingGameRevealMs, drawingGameRoundMs, drawingGameRounds, drawingGameScale, drawingGameStrokePoints,
   type DrawingGame, type DrawingGameGuess, type DrawingGameSnapshot, type DrawingGameStroke,
 } from "./drawing-game";
 import { presenceWindow } from "./room-signals";
@@ -23,14 +23,16 @@ const clientRefreshMs = 8_000;
 const maxPlayers = 50;
 const maxStrokes = 160;
 const maxPoints = 4096;
-const strokeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const choiceCount = 3;
+const drawingId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 type Client = { token: string; name: string };
 type Player = Client & { points: number };
 type Round = {
   id: string;
   artist: string;
-  wordIndex: number;
+  wordIndex: number | null;
+  wordChoices?: number[];
   hintIndex: number;
   hintShown: boolean;
   solved: string[];
@@ -45,6 +47,7 @@ type GameState = {
   endsAt: number | null;
   players: Player[];
   usedWords: number[];
+  offeredWords?: number[];
 };
 
 async function gameClients(code: string, token: string, now: number) {
@@ -78,13 +81,27 @@ function startRound(state: GameState, active: Set<string>, now: number) {
   const preceding = state.players.findIndex((player) => player.token === state.turn?.artist);
   const rotation = [...state.players.slice(preceding + 1), ...state.players.slice(0, preceding + 1)];
   const artist = rotation.find((player) => active.has(player.token))!;
-  const candidates = words.map((_, index) => index).filter((index) => !state.usedWords.includes(index));
-  const wordIndex = candidates[randomIndex(candidates.length)];
-  const letters = Array.from(words[wordIndex]).flatMap((character, index) => /\p{L}/u.test(character) ? [index] : []);
-  state.turn = { id: crypto.randomUUID(), artist: artist.token, wordIndex, hintIndex: letters[randomIndex(letters.length)],
+  const excluded = new Set([...state.usedWords, ...(state.turn?.wordChoices ?? [])]);
+  const eligible = words.map((_, index) => index).filter((index) => !excluded.has(index));
+  const fresh = eligible.filter((index) => !state.offeredWords?.includes(index));
+  const candidates = fresh.length >= choiceCount ? fresh : eligible;
+  const wordChoices = Array.from({ length: choiceCount }, () => candidates.splice(randomIndex(candidates.length), 1)[0]);
+  state.offeredWords = [...new Set([...(state.offeredWords ?? []), ...wordChoices])];
+  state.turn = { id: crypto.randomUUID(), artist: artist.token, wordIndex: null, wordChoices, hintIndex: -1,
     hintShown: false, solved: [], canvasVersion: 0, strokes: [], undone: [] };
-  state.usedWords.push(wordIndex);
   state.round++;
+  state.phase = "choosing";
+  state.endsAt = now + drawingGameChoiceMs;
+}
+
+function beginDrawing(state: GameState, turn: Round, choice: number, now: number) {
+  const wordIndex = turn.wordChoices?.[choice];
+  if (wordIndex === undefined) throw new RequestError(409, "Ce choix n’est plus disponible.");
+  const letters = Array.from(words[wordIndex]).flatMap((character, index) => /\p{L}/u.test(character) ? [index] : []);
+  turn.wordIndex = wordIndex;
+  turn.wordChoices = undefined;
+  turn.hintIndex = letters[randomIndex(letters.length)];
+  state.usedWords.push(wordIndex);
   state.phase = "drawing";
   state.endsAt = now + drawingGameRoundMs;
 }
@@ -113,6 +130,20 @@ function advance(state: GameState, clients: Client[], now: number) {
       changed = true;
     }
     active.add(client.token);
+  }
+  if (state.phase === "choosing" && state.turn && state.endsAt !== null) {
+    if (active.size < 2 || !active.has(state.turn.artist)) {
+      state.phase = "waiting";
+      state.round--;
+      state.endsAt = null;
+      changed = true;
+    } else {
+      if (now >= state.endsAt) {
+        beginDrawing(state, state.turn, 0, now);
+        changed = true;
+      }
+      return { active, changed };
+    }
   }
   if (state.phase === "drawing" && state.turn && state.endsAt !== null) {
     if (now >= state.endsAt || active.size < 2 || !active.has(state.turn.artist) || allGuessed(state.turn, active)) {
@@ -155,11 +186,28 @@ function closeGuess(left: string, right: string) {
     || (leftRest[0] === rightRest[1] && leftRest[1] === rightRest[0] && leftRest.slice(2) === rightRest.slice(2));
 }
 
+function applyChoice(input: Record<string, unknown>, state: GameState | null, token: string, now: number) {
+  const { round, roundId, choice } = input;
+  if (typeof round !== "number" || !Number.isInteger(round) || round < 1 || round > drawingGameRounds
+    || typeof roundId !== "string" || !drawingId.test(roundId)
+    || typeof choice !== "number" || !Number.isInteger(choice) || choice < 0 || choice >= choiceCount) {
+    throw new RequestError(400, "Choix du mot invalide.");
+  }
+  const turn = state?.turn;
+  if (!turn || turn.id !== roundId || state.round !== round || state.phase === "waiting" || state.phase === "finished") {
+    throw new RequestError(409, "Ce choix n’est plus disponible.");
+  }
+  if (turn.artist !== token) throw new RequestError(403, "Seul le dessinateur peut choisir le mot.");
+  if (state.phase !== "choosing") return false;
+  beginDrawing(state, turn, choice, now);
+  return true;
+}
+
 function applyGuess(input: Record<string, unknown>, state: GameState | null, active: Set<string>, token: string, now: number): {
   result: DrawingGameGuess; changed: boolean;
 } {
   const turn = state?.turn;
-  if (!state || !turn || state.phase !== "drawing" || input.roundId !== turn.id || !active.has(token)
+  if (!state || !turn || turn.wordIndex === null || state.phase !== "drawing" || input.roundId !== turn.id || !active.has(token)
     || typeof input.text !== "string" || input.text.length > 400) return { result: "ignored", changed: false };
   const guess = normaliseGuess(input.text);
   const answer = normaliseGuess(words[turn.wordIndex]);
@@ -176,7 +224,7 @@ function applyGuess(input: Record<string, unknown>, state: GameState | null, act
 
 function readStroke(input: Record<string, unknown>): DrawingGameStroke {
   const { id, seq, color, width, points, erase } = input;
-  if (typeof id !== "string" || !strokeId.test(id) || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0
+  if (typeof id !== "string" || !drawingId.test(id) || typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0
     || typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color) || typeof width !== "number" || !Number.isInteger(width) || width < 1 || width > 64
     || !Array.isArray(points) || !points.length || points.length > drawingGameStrokePoints
     || !points.every((point) => Array.isArray(point) && point.length === 2
@@ -221,15 +269,17 @@ function applyInk(action: string, input: Record<string, unknown>, state: GameSta
 function snapshot(raw: GameState | null, revision: number, now: number, token: string, guess?: DrawingGameGuess): DrawingGameSnapshot {
   let game: DrawingGame | null = null;
   if (raw) {
-    const turn = raw.phase === "drawing" || raw.phase === "reveal" ? raw.turn : null;
+    const choosing = raw.phase === "choosing";
+    const turn = choosing || raw.phase === "drawing" || raw.phase === "reveal" ? raw.turn : null;
     const isArtist = turn?.artist === token;
-    const word = turn ? words[turn.wordIndex] : undefined;
+    const word = !choosing && turn?.wordIndex != null ? words[turn.wordIndex] : undefined;
     const letters = word === undefined ? [] : Array.from(word, (letter, index) =>
       raw.phase === "reveal" || !/\p{L}/u.test(letter) || turn?.hintShown && turn.hintIndex === index ? letter : "_");
     game = {
       phase: raw.phase, round: raw.round, rounds: drawingGameRounds, roundId: turn?.id ?? "", canvasVersion: turn?.canvasVersion ?? 0,
       artistName: raw.players.find((player) => player.token === turn?.artist)?.name ?? "", isArtist,
       solved: turn?.solved.includes(token) ?? false, word: isArtist || raw.phase === "reveal" ? word : undefined,
+      wordChoices: choosing && isArtist ? turn?.wordChoices?.map((index) => words[index]) : undefined,
       letters, endsAt: raw.endsAt,
       scores: raw.players.slice().sort((left, right) => right.points - left.points)
         .map((player) => ({ name: player.name, points: player.points, isYou: player.token === token })),
@@ -243,7 +293,7 @@ export async function roomDrawingGame(code: string, token: string, input?: Recor
   const clients = await gameClients(code, token, Date.now());
   const db = getDb();
   let action = input?.action ?? "read";
-  if (typeof action !== "string" || !["read", "start", "stop", "toggle", "replay", "guess", "stroke", "undo", "clear"].includes(action)
+  if (typeof action !== "string" || !["read", "start", "stop", "toggle", "replay", "choose", "guess", "stroke", "undo", "clear"].includes(action)
     || (input && action === "read")) throw new RequestError(400, "Action de jeu inconnue.");
   for (let attempt = 0; attempt < 8; attempt++) {
     const row = await db.select().from(drawingGames).where(eq(drawingGames.code, code)).get();
@@ -261,6 +311,7 @@ export async function roomDrawingGame(code: string, token: string, input?: Recor
     }
     const stage = state ? advance(state, clients, now) : { active: new Set<string>(), changed: false };
     changed ||= stage.changed;
+    if (action === "choose" && input) changed = applyChoice(input, state, token, now) || changed;
     let guess: DrawingGameGuess | undefined;
     if (action === "guess" && input) {
       const applied = applyGuess(input, state, stage.active, token, now);

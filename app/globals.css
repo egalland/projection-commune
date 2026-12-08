@@ -1246,6 +1246,19 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-letters[data-answer] > span { border-bottom-color: #e7ff82; color: #e7ff82; }
 .draw-game-letters > .draw-game-space { width: clamp(6px, 1.6cqw, 12px); border: 0; background: none; }
 .draw-game-role { line-height: 1.15; background: #151927eb; }
+.draw-game-choices {
+  position: absolute; z-index: 2; inset: calc(var(--drawing-ui-top) + 53px) 7px 7px;
+  display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 7px;
+  width: fit-content; height: fit-content; max-width: calc(100% - 14px); margin: auto;
+}
+.draw-game-choice {
+  pointer-events: auto; min-height: 38px; max-width: 100%; padding: 5px 13px;
+  border: 1px solid #c3b4ff87; border-radius: 10px; background: #1d1b32ed;
+  color: #fff5df; font-size: clamp(12px, 3cqw, 15px); font-weight: 670; overflow-wrap: anywhere;
+}
+.draw-game-choice:hover:not(:disabled), .draw-game-choice:focus-visible {
+  background: #353053; border-color: #e7ff82; color: #e7ff82;
+}
 .draw-game-tools {
   position: absolute; z-index: 2; top: 50%; left: 7px; translate: 0 -50%;
   display: grid; gap: 5px; padding: 4px; border: 1px solid var(--drawing-border); border-radius: 13px;

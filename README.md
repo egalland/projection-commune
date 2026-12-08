@@ -64,7 +64,7 @@ Dans **Calque partagé**, le volume et la sourdine personnels s’appliquent aux
 
 ## Jouer à Trait commun
 
-Clique sur la manette **Trait commun** à côté du bouton **Calque** dans la playlist. La partie démarre dès que deux participants sont présents. À chaque manche, un joueur voit le mot et a une minute pour dessiner avec les couleurs, les épaisseurs de pinceau et la gomme. Les autres voient des lettres à compléter et proposent un mot dans la discussion. Une réponse proche donne un indice personnel. Trouver vite rapporte jusqu’à 100 points, et chaque bonne réponse rapporte 25 points au dessinateur. Le mot est révélé à la fin de la manche.
+Clique sur la manette **Trait commun** à côté du bouton **Calque** dans la playlist. La partie démarre dès que deux participants sont présents. À chaque manche, le dessinateur a 15 secondes pour choisir parmi trois mots proposés à lui seul. Si le temps expire, le premier mot est retenu. Le choix lance la minute de dessin et affiche les lettres à compléter aux autres joueurs, qui proposent un mot dans la discussion. Le dessinateur dispose de couleurs, de plusieurs épaisseurs de pinceau et de la gomme. Une réponse proche donne un indice personnel. Trouver vite rapporte jusqu’à 100 points, et chaque bonne réponse rapporte 25 points au dessinateur. Le mot est révélé à la fin de la manche.
 
 Le jeu se superpose à la vidéo et au calque partagé. Le pinceau du jeu prend la main dans la zone vidéo quand c’est ton tour de dessiner. Pendant que tu devines, tu peux continuer à utiliser les outils du calque. Après dix manches, le classement s’affiche. Clique sur **Rejouer** pour relancer une partie avec le salon, ou sur **Trait commun** pour fermer le jeu.
 

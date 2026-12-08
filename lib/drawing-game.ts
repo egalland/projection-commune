@@ -1,4 +1,5 @@
 export const drawingGameRounds = 10;
+export const drawingGameChoiceMs = 15_000;
 export const drawingGameRoundMs = 60_000;
 export const drawingGameRevealMs = 6_000;
 export const drawingGameScale = 1000;
@@ -16,7 +17,7 @@ export type DrawingGameStroke = {
 
 export type DrawingGameGuess = "correct" | "close" | "wrong" | "ignored";
 export type DrawingGame = {
-  phase: "waiting" | "drawing" | "reveal" | "finished";
+  phase: "waiting" | "choosing" | "drawing" | "reveal" | "finished";
   round: number;
   rounds: typeof drawingGameRounds;
   roundId: string;
@@ -25,6 +26,7 @@ export type DrawingGame = {
   isArtist: boolean;
   solved: boolean;
   word?: string;
+  wordChoices?: string[];
   letters: string[];
   endsAt: number | null;
   scores: { name: string; points: number; isYou?: boolean }[];

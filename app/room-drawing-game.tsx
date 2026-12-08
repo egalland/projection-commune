@@ -13,7 +13,8 @@ import {
 type DrawAction = { roundId: string; canvasVersion: number } & (
   { action: "stroke" } & DrawingGameStroke | { action: "undo" | "clear" }
 );
-type GameAction = DrawAction | { action: "start" | "stop" | "replay" } | { action: "guess"; roundId: string; text: string };
+type GameControl = { action: "start" | "stop" | "replay" } | { action: "choose"; round: number; roundId: string; choice: number };
+type GameAction = DrawAction | GameControl | { action: "guess"; roundId: string; text: string };
 type LiveGame = { code: string; snapshot: DrawingGameSnapshot; offset: number };
 
 export function useRoomDrawingGame({ code, getToken, onError }: {
@@ -109,13 +110,12 @@ export function useRoomDrawingGame({ code, getToken, onError }: {
     }
   }, [accept, code, getToken, onError]);
 
-  const changeGame = useCallback(async (kind: "toggle" | "replay") => {
+  const changeGame = useCallback(async (input: GameControl) => {
     if (!code || control.current) return;
     control.current = true;
     setBusy(true);
-    const running = latest.current?.code === code && latest.current.snapshot.game;
     try {
-      await send({ action: kind === "replay" ? "replay" : running ? "stop" : "start" });
+      await send(input);
     } finally {
       control.current = false;
       setBusy(false);
@@ -131,11 +131,16 @@ export function useRoomDrawingGame({ code, getToken, onError }: {
     const reply = await send({ action: "guess", roundId, text });
     return reply?.guess ?? "ignored";
   }, [roundId, send]);
+  function choose(choice: number) {
+    if (game?.phase !== "choosing" || !game.isArtist || !game.wordChoices?.[choice]) return;
+    return changeGame({ action: "choose", round: game.round, roundId, choice });
+  }
   return {
     game, active: Boolean(game), busy, offset: current?.offset ?? 0, roundId,
     isDrawing: game?.phase === "drawing" && game.isArtist,
     canGuess: game?.phase === "drawing" && !game.isArtist && !game.solved,
-    toggle: () => changeGame("toggle"), replay: () => changeGame("replay"), write, guess,
+    toggle: () => changeGame({ action: latest.current?.code === code && latest.current?.snapshot.game ? "stop" : "start" }),
+    replay: () => changeGame({ action: "replay" }), choose, write, guess,
   };
 }
 
@@ -425,6 +430,7 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
   }, [active, stageRef]);
 
   if (!game) return null;
+  const choosing = game.phase === "choosing";
   const drawing = game.phase === "drawing";
   const showCanvas = drawing || game.phase === "reveal";
   const letters = game.word ? Array.from(game.word) : game.letters;
@@ -442,6 +448,8 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
         {myPoints !== undefined && game.round > 0 && game.phase !== "finished" && <span className="draw-game-points">{myPoints} pts</span>}
         {game.endsAt !== null && <RoundClock key={game.endsAt} endsAt={game.endsAt} offset={controller.offset}/>}
       </div>
+      {choosing && <span className="draw-game-role" role="status">{game.isArtist ? "Choisis le mot à dessiner"
+        : (game.artistName || "Le joueur") + " choisit le mot"}</span>}
       {showCanvas && <>
         <div className="draw-game-letters" aria-label={game.word ?? "Mot à trouver · " + letters.join(" ")}
           data-answer={Boolean(game.word) || undefined}>
@@ -454,6 +462,11 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
           : (game.artistName || "Le joueur") + " dessine · réponds dans le chat"}</span>
       </>}
     </header>
+    {choosing && game.isArtist && game.wordChoices && <div className="draw-game-choices"
+      role="group" aria-label="Choisir le mot" aria-busy={controller.busy} data-deposit-control>
+      {game.wordChoices.map((word, index) => <button key={word} type="button" className="draw-game-choice"
+        disabled={controller.busy} onClick={() => void controller.choose(index)}>{word}</button>)}
+    </div>}
     {game.phase === "waiting" && <p className="draw-game-waiting" role="status">En attente d’un deuxième joueur</p>}
     {game.phase === "finished" && <div className="draw-game-results" data-deposit-control>
       <div className="draw-game-result-heading"><Trophy size={22} aria-hidden="true"/>
