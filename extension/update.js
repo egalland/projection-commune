@@ -16,11 +16,15 @@ function renderUpdate(version) {
   available.hidden = !version;
   notice.hidden = !version;
   if (version) {
-    const text = `Version ${version} disponible`;
-    versionLabel.textContent = text;
-    notice.title = text;
-    notice.setAttribute("aria-label", `Mise à jour disponible · ${text}`);
-    download.href = `${extensionSite}/extension-projection-commune.zip?v=${version}`;
+    const url = `${extensionSite}/extension-projection-commune.zip?v=${version}`;
+    versionLabel.textContent = `Version ${version} disponible`;
+    notice.title = `Télécharger la mise à jour ${version}`;
+    notice.setAttribute("aria-label", notice.title);
+    notice.href = url;
+    download.href = url;
+  } else {
+    notice.removeAttribute("href");
+    download.removeAttribute("href");
   }
 }
 
