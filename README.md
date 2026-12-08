@@ -58,6 +58,8 @@ Les GIF gardent leur animation pendant leur affichage. Les vidéos temporaires a
 
 Clique sur une vidéo déjà envoyée pour rouvrir ses réglages. Modifie le texte, le son pour le salon ou la boucle, puis clique sur **Appliquer**. Le salon reçoit les nouveaux réglages pendant la lecture. Si tu désactives la boucle, la vidéo se termine à la fin du passage en cours.
 
+Clique à côté du menu d’une vidéo du calque pour le fermer, puis sur la vidéo pour le rouvrir. Une vidéo en préparation conserve sa position et ses réglages quand tu fermes son menu.
+
 Une vidéo ordinaire se lance une fois par participant et disparaît à la fin. Une vidéo en boucle reste sur le calque jusqu’à son retrait ou pendant 24 heures au maximum.
 
 Clique sur **Garder pour le clic droit** pour conserver une image et une vidéo dans ce navigateur pour ce salon, chacune avec ses réglages. Elles sont disponibles après un rechargement ou quand tu reviens dans le salon. Fais un clic droit à l’endroit voulu et choisis **Envoyer l’image prête** ou **Envoyer la vidéo prête** dans la palette d’effets. Les raccourcis sont privés. Pour remplacer un média gardé, garde un autre fichier du même type. Tu peux retirer chaque raccourci depuis le menu **Calque partagé**.
