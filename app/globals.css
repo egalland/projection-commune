@@ -1318,7 +1318,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 @container drawing-stage (max-height: 245px) {
   .draw-game-head { gap: 3px; }
   .draw-game-prompt { gap: 4px; padding: 4px 6px; }
-  .draw-game-choice { min-height: 32px; }
+  .draw-game-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .draw-game-choice { min-height: 32px; padding-inline: 5px; }
   .draw-game-tools {
     display: flex; flex-wrap: wrap; align-items: center; gap: 3px; left: 5px; right: 5px;
     top: auto; bottom: 5px; translate: none; width: fit-content; max-width: calc(100% - 10px); padding: 3px;
