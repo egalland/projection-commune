@@ -1200,9 +1200,12 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   --drawing-ui-top: 8px;
   --drawing-surface: #141825e8;
   --drawing-border: #b6b9ff59;
-  position: absolute; z-index: 32; isolation: isolate; overflow: clip; visibility: hidden;
-  container: drawing-stage / size; pointer-events: none;
+  position: absolute; visibility: hidden; pointer-events: none;
 }
+.draw-game-drawing, .draw-game-ui {
+  position: absolute; inset: 0; z-index: 32; overflow: clip; container: drawing-stage / size;
+}
+.screen-app[data-cinema="true"] .draw-game-ui { z-index: 33; }
 .screen-app[data-cinema="true"]:has(.room-drawing-game) :is(.topbar, .playback-dock, .cinema-panel-tools, .add-video, .cinema-interface-shortcut) {
   z-index: 33;
 }

@@ -440,55 +440,59 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
   const leaders = finished ? scores.filter((score) => score.points === scores[0]?.points) : [];
 
   return <section ref={layer} className="room-drawing-game" aria-label="Trait commun">
-    {showCanvas && <DrawingCanvas key={game.roundId + "/" + game.canvasVersion + "/" + controller.isDrawing}
-      game={game} write={controller.write}/>}
-    <header className="draw-game-head">
-      <div className="draw-game-meta">
-        <b>Trait commun</b>
-        {game.round > 0 && <span>Manche {game.round} / {game.rounds}</span>}
-        {myPoints !== undefined && game.round > 0 && !finished && <span className="draw-game-points">{myPoints} pts</span>}
-        {game.endsAt !== null && <RoundClock key={game.endsAt} endsAt={game.endsAt} offset={controller.offset}/>}
-      </div>
-      {choosing && <div className="draw-game-prompt">
-        <strong role="status">{game.isArtist ? "Choisis le mot à dessiner" : (game.artistName || "Le joueur") + " choisit le mot"}</strong>
-        {game.isArtist && game.wordChoices && <div className="draw-game-choices"
-          role="group" aria-label="Choisir le mot" aria-busy={controller.busy} data-deposit-control>
-          {game.wordChoices.map((word, index) => <button key={word} type="button" className="draw-game-choice"
-            disabled={controller.busy} onClick={() => void controller.choose(index)}>{word}</button>)}
-        </div>}
-      </div>}
-      {showCanvas && <>
-        <div className="draw-game-letters" aria-label={game.word ?? "Mot à trouver · " + letters.join(" ")}
-          data-answer={Boolean(game.word) || undefined}>
-          {letters.map((letter, index) => <span key={index} aria-hidden="true"
-            className={letter === " " ? "draw-game-space" : undefined}>{letter === "_" ? " " : letter}</span>)}
-        </div>
-        <span className="draw-game-role" role="status">{game.phase === "reveal" ? "Mot de la manche"
-          : game.isArtist ? "À toi de dessiner"
-          : game.solved ? "Tu as trouvé !"
-          : (game.artistName || "Le joueur") + " dessine · réponds dans le chat"}</span>
-      </>}
-      {game.round > 0 && !finished && <div className="draw-game-standings" data-deposit-control>
-        <b>Classement</b>
-        <ol aria-label="Classement en direct" tabIndex={scores.length > 2 ? 0 : undefined}>
-          {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
-            <span className="draw-game-rank" aria-hidden="true">{index + 1}.</span>
-            <span className="draw-game-player" title={name}>{name}</span>
-            <strong>{points} pts</strong>
-          </li>)}
-        </ol>
-      </div>}
-    </header>
-    {game.phase === "waiting" && <p className="draw-game-waiting" role="status">En attente d’un deuxième joueur</p>}
-    {finished && <div className="draw-game-results" data-deposit-control>
-      <div className="draw-game-result-heading"><Trophy size={22} aria-hidden="true"/>
-        <strong>{leaders.length > 1 ? "À égalité" : leaders[0]?.name ? leaders[0].name + " remporte la partie" : "Partie terminée"}</strong></div>
-      <ol aria-label="Classement final">
-        {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
-          <span>{name}{isYou ? " · toi" : ""}</span><b>{points} pts</b></li>)}
-      </ol>
-      <button type="button" className="button primary"
-        disabled={controller.busy} onClick={() => void controller.replay()}><RotateCcw size={16}/> Rejouer</button>
+    {showCanvas && <div className="draw-game-drawing">
+      <DrawingCanvas key={game.roundId + "/" + game.canvasVersion + "/" + controller.isDrawing}
+        game={game} write={controller.write}/>
     </div>}
+    <div className="draw-game-ui">
+      <header className="draw-game-head">
+        <div className="draw-game-meta">
+          <b>Trait commun</b>
+          {game.round > 0 && <span>Manche {game.round} / {game.rounds}</span>}
+          {myPoints !== undefined && game.round > 0 && !finished && <span className="draw-game-points">{myPoints} pts</span>}
+          {game.endsAt !== null && <RoundClock key={game.endsAt} endsAt={game.endsAt} offset={controller.offset}/>}
+        </div>
+        {choosing && <div className="draw-game-prompt">
+          <strong role="status">{game.isArtist ? "Choisis le mot à dessiner" : (game.artistName || "Le joueur") + " choisit le mot"}</strong>
+          {game.isArtist && game.wordChoices && <div className="draw-game-choices"
+            role="group" aria-label="Choisir le mot" aria-busy={controller.busy} data-deposit-control>
+            {game.wordChoices.map((word, index) => <button key={word} type="button" className="draw-game-choice"
+              disabled={controller.busy} onClick={() => void controller.choose(index)}>{word}</button>)}
+          </div>}
+        </div>}
+        {showCanvas && <>
+          <div className="draw-game-letters" aria-label={game.word ?? "Mot à trouver · " + letters.join(" ")}
+            data-answer={Boolean(game.word) || undefined}>
+            {letters.map((letter, index) => <span key={index} aria-hidden="true"
+              className={letter === " " ? "draw-game-space" : undefined}>{letter === "_" ? " " : letter}</span>)}
+          </div>
+          <span className="draw-game-role" role="status">{game.phase === "reveal" ? "Mot de la manche"
+            : game.isArtist ? "À toi de dessiner"
+            : game.solved ? "Tu as trouvé !"
+            : (game.artistName || "Le joueur") + " dessine · réponds dans le chat"}</span>
+        </>}
+        {game.round > 0 && !finished && <div className="draw-game-standings" data-deposit-control>
+          <b>Classement</b>
+          <ol aria-label="Classement en direct" tabIndex={scores.length > 2 ? 0 : undefined}>
+            {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
+              <span className="draw-game-rank" aria-hidden="true">{index + 1}.</span>
+              <span className="draw-game-player" title={name}>{name}</span>
+              <strong>{points} pts</strong>
+            </li>)}
+          </ol>
+        </div>}
+      </header>
+      {game.phase === "waiting" && <p className="draw-game-waiting" role="status">En attente d’un deuxième joueur</p>}
+      {finished && <div className="draw-game-results" data-deposit-control>
+        <div className="draw-game-result-heading"><Trophy size={22} aria-hidden="true"/>
+          <strong>{leaders.length > 1 ? "À égalité" : leaders[0]?.name ? leaders[0].name + " remporte la partie" : "Partie terminée"}</strong></div>
+        <ol aria-label="Classement final">
+          {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
+            <span>{name}{isYou ? " · toi" : ""}</span><b>{points} pts</b></li>)}
+        </ol>
+        <button type="button" className="button primary"
+          disabled={controller.busy} onClick={() => void controller.replay()}><RotateCcw size={16}/> Rejouer</button>
+      </div>}
+    </div>
   </section>;
 }
