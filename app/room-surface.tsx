@@ -921,13 +921,13 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       data-cinema={cinema || undefined} data-cinema-hidden={cinema && !cinemaControls || undefined}
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
-      {(renderCursor || showsLocalCursorEffects(prefs)) && <div className="local-cursor-layer" aria-hidden="true">
-        <LocalCursor root={main} renderCursor={renderCursor}
-          appearance={{ ...prefs.appearance, animation: showsLocalCursorEffects(prefs) ? prefs.appearance.animation : "none" }}
-          size={prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize)} imageSrc={renderCursor ? prefs.png : ""}/>
+      {code && prefs.effects && <div className="room-signal-layer" aria-hidden="true">
+        {effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
+          <VisualEffect effect={effect} {...effectLevels(prefs, effect.zone === "stage")}/>
+        </Marker>)}
       </div>}
-      {code && <div className="room-signal-layer" aria-hidden="true">
-        {prefs.cursors && cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
+      {code && prefs.cursors && <div className="room-cursor-layer" aria-hidden="true">
+        {cursors.map((cursor) => <Marker root={main} point={cursor} key={cursor.id} className="room-cursor"
           cursorSize={cursor.size ?? (cursor.image ? cursorEdge : defaultCursorSize)}
           trailColor={prefs.cursorEffects && (cursor.animation === "trail" || cursor.animation === "comet")
             ? cursorSkins[cursor.skin ?? defaultAppearance.skin].color : undefined}>
@@ -935,9 +935,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
             imageSrc={cursor.image ? `${cursorImagePath(code)}?${new URLSearchParams({ id: cursor.id, v: cursor.image })}` : undefined}/>
           <b>{cursor.name}</b>
         </Marker>)}
-        {prefs.effects && effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
-          <VisualEffect effect={effect} {...effectLevels(prefs, effect.zone === "stage")}/>
-        </Marker>)}
+      </div>}
+      {(renderCursor || showsLocalCursorEffects(prefs)) && <div className="local-cursor-layer" aria-hidden="true">
+        <LocalCursor root={main} renderCursor={renderCursor}
+          appearance={{ ...prefs.appearance, animation: showsLocalCursorEffects(prefs) ? prefs.appearance.animation : "none" }}
+          size={prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize)} imageSrc={renderCursor ? prefs.png : ""}/>
       </div>}
       {armed && <span ref={placementCursor} className="effect-placement-cursor" aria-hidden="true" hidden>
         {armed.kinds.map((kind) => <span key={kind}>{roomEffects[kind].icon}</span>)}
