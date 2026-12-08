@@ -1222,7 +1222,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-canvas:focus-visible { outline: 1px solid #d5f693; outline-offset: -2px; }
 .draw-game-head {
   position: absolute; z-index: 1; top: var(--drawing-ui-top); left: 50%; translate: -50% 0;
-  display: grid; justify-items: center; gap: 5px; width: max-content; max-width: calc(100% - 14px);
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center;
+  gap: 5px; width: max-content; max-width: calc(100% - 14px);
   text-align: center;
 }
 .draw-game-meta, .draw-game-role, .draw-game-waiting {
@@ -1246,19 +1247,41 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-letters[data-answer] > span { border-bottom-color: #e7ff82; color: #e7ff82; }
 .draw-game-letters > .draw-game-space { width: clamp(6px, 1.6cqw, 12px); border: 0; background: none; }
 .draw-game-role { line-height: 1.15; background: #151927eb; }
+.draw-game-prompt {
+  display: grid; gap: 6px; max-width: 100%; padding: 7px 9px;
+  border: 1px solid #c3b4ff9c; border-radius: 12px; background: #19162df5;
+  color: #fff6f1; box-shadow: 0 6px 19px #0909157d;
+}
+.draw-game-prompt > strong { font-size: clamp(12px, 3cqw, 16px); line-height: 1.2; overflow-wrap: anywhere; }
 .draw-game-choices {
-  position: absolute; z-index: 2; inset: calc(var(--drawing-ui-top) + 53px) 7px 7px;
-  display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 7px;
-  width: fit-content; height: fit-content; max-width: calc(100% - 14px); margin: auto;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
 }
 .draw-game-choice {
-  pointer-events: auto; min-height: 38px; max-width: 100%; padding: 5px 13px;
-  border: 1px solid #c3b4ff87; border-radius: 10px; background: #1d1b32ed;
-  color: #fff5df; font-size: clamp(12px, 3cqw, 15px); font-weight: 670; overflow-wrap: anywhere;
+  pointer-events: auto; min-height: 36px; max-width: 100%; padding: 5px 12px;
+  border: 1px solid #c3b4ff87; border-radius: 8px; background: #2e294b;
+  color: #fff5df; font-size: clamp(12px, 3cqw, 15px); font-weight: 670; overflow-wrap: anywhere; cursor: pointer;
 }
 .draw-game-choice:hover:not(:disabled), .draw-game-choice:focus-visible {
   background: #353053; border-color: #e7ff82; color: #e7ff82;
 }
+.draw-game-standings {
+  display: flex; align-items: center; gap: 6px; max-width: min(100%, 440px);
+  padding: 3px 6px; border: 1px solid var(--drawing-border); border-radius: 9px;
+  background: var(--drawing-surface); color: #e0dcf5; font-size: clamp(11px, 2.7cqw, 13px);
+}
+.draw-game-standings > b { flex: none; }
+.draw-game-standings ol {
+  display: flex; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none;
+  overflow-x: auto; scrollbar-width: thin; pointer-events: auto;
+}
+.draw-game-standings li {
+  display: flex; align-items: center; gap: 4px; flex: none;
+  padding: 2px 6px; border-radius: 5px; background: #292640; white-space: nowrap;
+}
+.draw-game-standings li[data-you] { background: #333e35; color: #e7ff82; }
+.draw-game-rank { color: #d3caef; }
+.draw-game-player { max-width: min(95px, 23cqw); overflow: hidden; text-overflow: ellipsis; }
+.draw-game-standings li > strong { font-variant-numeric: tabular-nums; }
 .draw-game-tools {
   position: absolute; z-index: 2; top: 50%; left: 7px; translate: 0 -50%;
   display: grid; gap: 5px; padding: 4px; border: 1px solid var(--drawing-border); border-radius: 13px;
@@ -1293,6 +1316,9 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-results li[data-you] { color: #e7ff82; }
 .draw-game-results .button { min-height: 32px; justify-content: center; }
 @container drawing-stage (max-height: 245px) {
+  .draw-game-head { gap: 3px; }
+  .draw-game-prompt { gap: 4px; padding: 4px 6px; }
+  .draw-game-choice { min-height: 32px; }
   .draw-game-tools {
     display: flex; flex-wrap: wrap; align-items: center; gap: 3px; left: 5px; right: 5px;
     top: auto; bottom: 5px; translate: none; width: fit-content; max-width: calc(100% - 10px); padding: 3px;
