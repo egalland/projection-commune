@@ -1343,7 +1343,9 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         </div>;
       })}
       <BoardDrawing ink={ink}/>
-      {showPreviewControls && mediaDraft && <div ref={previewControls} className="room-board-private-actions"
+      {dropActive && <div className="room-board-drop-hint" aria-hidden="true">Dépose le média ici</div>}
+    </div>
+    {showPreviewControls && mediaDraft && <div ref={previewControls} className="room-board-private-actions"
         role="group" aria-label={`Aperçu privé de ${isVideo(mediaDraft) ? "la vidéo" : "l’image"}`} data-deposit-control
         onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => {
           if (event.target instanceof Element && event.target.closest("textarea, input")) event.stopPropagation();
@@ -1375,8 +1377,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         </div>
         {optionsLifetimeInvalid && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
       </div>}
-      {dropActive && <div className="room-board-drop-hint" aria-hidden="true">Dépose le média ici</div>}
-    </div>
     {open && <section ref={toolbar} id="room-board-tools" className="room-board-menu" aria-label="Outils du calque" data-deposit-control>
       <header className="room-board-toolbar-head">
         <strong>Calque partagé</strong>

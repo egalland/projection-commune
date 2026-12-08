@@ -459,7 +459,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .signal-settings input::after { display: block; content: ""; height: 15px; width: 15px; margin: 3px; border-radius: 50%; background: #b6adc4; transition: transform .18s ease; }
 .signal-settings input:checked { background: #503c70; border-color: var(--violet); }
 .signal-settings input:checked::after { transform: translateX(17px); background: var(--violet); }
-.effect-menu { position: fixed; z-index: 13; width: min(344px, calc(100vw - 16px)); max-height: min(352px, calc(100dvh - 16px)); overflow: auto; padding: 10px; background: #211a2d; border: 1px solid #514063; border-radius: 12px; box-shadow: 0 7px 25px #0008; }
+.effect-menu { position: fixed; z-index: 15; width: min(344px, calc(100vw - 16px)); max-height: min(352px, calc(100dvh - 16px)); overflow: auto; padding: 10px; background: #211a2d; border: 1px solid #514063; border-radius: 12px; box-shadow: 0 7px 25px #0008; }
 .effect-menu-heading, .effect-menu-actions { display: flex; justify-content: space-between; align-items: center; gap: 7px; }
 .effect-menu-heading { padding-left: 3px; margin-bottom: 5px; }
 .effect-menu-heading .icon-btn { width: 30px; height: 30px; }
@@ -1132,13 +1132,13 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .room-board-resize-width { right: 0; top: 50%; translate: 0 -50%; cursor: ew-resize; }
 .room-board-resize-height { bottom: 0; left: 50%; translate: -50% 0; cursor: ns-resize; }
 .room-board-transfer {
-  position: fixed; z-index: 12; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0;
+  position: fixed; z-index: 14; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0;
   display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px);
   padding: 5px 6px 5px 12px; border: 1px solid #5b6285; border-radius: 8px;
   background: #131626fa; color: #f0f3ff; font-size: 13px; box-shadow: 0 8px 24px #0007;
 }
 .room-board-private-actions {
-  position: absolute; z-index: 6; display: grid; gap: 5px; width: max-content; max-width: calc(100% - 12px);
+  position: absolute; z-index: 13; display: grid; gap: 5px; width: max-content; max-width: calc(100% - 12px);
   max-height: calc(100% - 12px); overflow: auto;
   padding: 6px; border: 1px solid #5b6285; border-radius: 8px; background: #131626fa; color: #f0f3ff;
   font-size: 13px; box-shadow: 0 8px 24px #0007; pointer-events: auto;
