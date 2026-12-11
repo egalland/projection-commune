@@ -5,6 +5,9 @@ import { positionAt, twitchVideoLimit, type Clip, type Playback } from "@/lib/pr
 import type { PlayerHandle, PlayerReading, YoutubeSound } from "./player";
 
 type PlaybackChange = { position?: number; playing?: boolean };
+type QueuedPlayback = { base: number; change: PlaybackChange };
+type NativeReading = { position: number; sampledAt: number; playing: boolean; seeking: boolean; ready: number };
+type SentSeek = { position: number; until: number };
 type TwitchEvent = "READY" | "PLAY" | "PLAYING" | "PAUSE" | "SEEK" | "PLAYBACK_BLOCKED" | "ENDED" | "ONLINE" | "OFFLINE" | "ERROR";
 type Listener = (payload?: unknown) => void;
 type TwitchTarget = {
@@ -32,6 +35,9 @@ type TwitchWindow = Window & { Twitch?: { Player?: TwitchConstructor } };
 
 const twitchOrigin = "https://player.twitch.tv";
 const rateMessage = "projection-twitch-vod";
+const nativeReadingMaxAge = 1500;
+const steadySeekDelay = 1250;
+const steadySeekCooldown = 4300;
 let sdkPromise: Promise<TwitchConstructor> | undefined;
 
 function twitchSDK() {
@@ -124,17 +130,21 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
     let offline = false;
     let localPlaying = false;
     let ended = false;
-    let applied = -1;
-    let pending: { base: number; until: number; playing?: boolean } | undefined;
+    let applied: Playback | undefined;
+    let alignAnchor = false;
+    let driftSince = 0;
+    let lastSeekAt = 0;
+    let pending: QueuedPlayback & { until: number } | undefined;
     let anticipatedMode: { value: boolean; until: number } | undefined;
-    let anticipatedSeek: { position: number; until: number } | undefined;
-    let queued: PlaybackChange | undefined;
+    let sentSeeks: SentSeek[] = [];
+    let queued: QueuedPlayback | undefined;
     let changesTimer: number | undefined;
     let seekTimer: number | undefined;
     let reportedSound: YoutubeSound | undefined;
     let soundUntil = 0;
     let rateFrame: Window | null = null;
     let observedRate = 1;
+    let nativeReading: NativeReading | undefined;
     let rateAvailable = false;
     let rateSeenAt = 0;
     let rateProbeAt = 0;
@@ -167,19 +177,20 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
       latest.current.onRateSupport?.(available);
     }
 
-    function probeRate(rate: number, now: number) {
+    function probeRate(rate: number, now: number, sampleNow = false) {
       const frame = Array.from(targetHost.querySelectorAll("iframe"))
         .find((element) => element.src.startsWith(`${twitchOrigin}/`))?.contentWindow ?? null;
       if (rateFrame !== frame) {
         rateFrame = frame;
         observedRate = 1;
+        nativeReading = undefined;
         rateSeenAt = 0;
         rateProbeAt = 0;
       }
       setRateSupport(Boolean(frame && now - rateSeenAt < 4000));
-      if (!frame || now - rateProbeAt < 450) return;
+      if (!frame || (!sampleNow && now - rateProbeAt < 450)) return;
       rateProbeAt = now;
-      const change = rateAvailable && observedRate !== rate;
+      const change = !sampleNow && rateAvailable && observedRate !== rate;
       frame.postMessage({ type: rateMessage, action: change ? "rate" : "state", id: clipId, ...(change ? { rate } : {}) }, twitchOrigin);
     }
 
@@ -190,7 +201,48 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
         || !Number.isFinite(data.rate) || data.rate <= 0) return;
       observedRate = data.rate;
       rateSeenAt = Date.now();
+      if (typeof data.position === "number" && Number.isFinite(data.position) && data.position >= 0
+        && typeof data.sampledAt === "number" && Number.isFinite(data.sampledAt)
+        && rateSeenAt - data.sampledAt <= nativeReadingMaxAge && data.sampledAt <= rateSeenAt + 100
+        && typeof data.playing === "boolean" && typeof data.seeking === "boolean"
+        && Number.isInteger(data.ready) && data.ready >= 0 && data.ready <= 4) {
+        nativeReading = { position: data.position, sampledAt: data.sampledAt, playing: data.playing, seeking: data.seeking, ready: data.ready };
+      }
       setRateSupport(true);
+    }
+
+    function currentNativeReading(now: number) {
+      if (!rateAvailable || !nativeReading || now - nativeReading.sampledAt > nativeReadingMaxAge
+        || nativeReading.sampledAt < lastSeekAt) return undefined;
+      return nativeReading;
+    }
+
+    function nativePosition(sample: NativeReading, now: number) {
+      const elapsed = sample.playing && !sample.seeking && sample.ready >= 3 ? Math.max(0, now - sample.sampledAt) : 0;
+      return sample.position + elapsed * observedRate / 1000;
+    }
+
+    function positionAcknowledged(change: PlaybackChange, playback: Playback) {
+      return change.position !== undefined && Math.abs(change.position - playback.position) < 0.15
+        && (change.playing === undefined || playback.playing === change.playing);
+    }
+
+    function reconcilePending(playback: Playback, now: number) {
+      if (!pending) return;
+      if (pending.base !== playback.changed) {
+        if (queued?.base === pending.base && positionAcknowledged(pending.change, playback)) queued.base = playback.changed;
+        pending = undefined;
+      } else if (now >= pending.until) pending = undefined;
+    }
+
+    function seek(position: number, now: number) {
+      if (!player) return;
+      sentSeeks = [...sentSeeks.filter((entry) => entry.until > now), { position, until: now + 4300 }].slice(-8);
+      lastSeekAt = now;
+      driftSince = 0;
+      window.clearTimeout(seekTimer);
+      seekTimer = undefined;
+      player.seek(position);
     }
 
     function sync(input?: PlaybackChange) {
@@ -198,27 +250,41 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
       const { playback } = latest.current;
       const now = Date.now();
       if (vod) probeRate(playback.rate, now);
-      if (pending && (pending.base !== playback.changed || now >= pending.until)) pending = undefined;
+      reconcilePending(playback, now);
       if (!input && (queued || pending || seekTimer !== undefined)) return;
-      const changed = applied !== playback.changed;
-      applied = playback.changed;
+      const changed = applied?.changed !== playback.changed;
+      if (changed) {
+        alignAnchor ||= !applied || Math.abs(playback.position - positionAt(applied, playback.changed)) > 0.45;
+        driftSince = 0;
+        applied = playback;
+      }
       const playing = input?.playing ?? playback.playing;
       if (input) setBlocked(false);
-      const buffering = player.getPlayerState?.()?.playback === "Buffering";
       if (vod) {
         const duration = player.getDuration();
-        const time = player.getCurrentTime();
+        const native = currentNativeReading(now);
+        const time = native ? nativePosition(native, now) : player.getCurrentTime();
         const expected = input?.position ?? wantedTime();
-        if (duration > 0) {
+        if (duration > 0 && Number.isFinite(time)) {
           const position = Math.min(duration, Math.max(0, expected));
           const drift = Math.abs(time - position);
           const matchingRate = playback.rate === (rateAvailable ? observedRate : 1);
-          if (input?.position !== undefined || (!buffering && (matchingRate || changed) && drift > (playing ? 1.15 : 0.4)
-            && (changed || !anticipatedSeek || now >= anticipatedSeek.until))) {
-            anticipatedSeek = { position, until: now + 1900 };
-            window.clearTimeout(seekTimer);
-            seekTimer = undefined;
-            player.seek(position);
+          const buffering = native ? native.seeking || (playing && native.ready < 3)
+            : player.getPlayerState?.()?.playback === "Buffering";
+          const previousSeek = sentSeeks.at(-1);
+          const newAnchor = alignAnchor && previousSeek && Math.abs(position - previousSeek.position) > 2;
+          const canAlign = !buffering && !(blocked && playing) && (native || newAnchor || now - lastSeekAt >= 1200);
+          const steadyLimit = playing ? (native ? 1.7 : 2.7) : 0.65;
+          if (canAlign && matchingRate && drift > steadyLimit) driftSince ||= now;
+          else driftSince = 0;
+          if (input?.position !== undefined) {
+            alignAnchor = false;
+            seek(position, now);
+          } else if (canAlign && alignAnchor) {
+            alignAnchor = false;
+            if (drift > (playing ? 0.8 : 0.4)) seek(position, now);
+          } else if (driftSince && now - driftSince >= steadySeekDelay && now - lastSeekAt >= steadySeekCooldown) {
+            seek(position, now);
           }
         }
         if (player.getEnded() && expected >= duration - 0.4) return;
@@ -238,22 +304,29 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
         sync();
         return;
       }
-      const base = latest.current.playback.changed;
-      if (pending?.base === base && Date.now() < pending.until) {
+      const { playback } = latest.current;
+      reconcilePending(playback, Date.now());
+      if (!vod) queued.base = playback.changed;
+      if (queued.base !== playback.changed) {
+        queued = undefined;
+        sync();
+        return;
+      }
+      if (pending) {
         changesTimer = window.setTimeout(flush, 150);
         return;
       }
-      const change = queued;
+      const action = queued;
       queued = undefined;
       // The room will echo an updated timestamp. Keep the local action visible
       // during that round trip, and recover if the command is rejected.
-      pending = { base, until: Date.now() + 1900, playing: change.playing };
-      latest.current.onNativePlayback(change, base);
+      pending = { ...action, until: Date.now() + (vod ? 2600 : 1900) };
+      latest.current.onNativePlayback(action.change, action.base);
     }
 
-    function report(change: PlaybackChange) {
+    function report(change: PlaybackChange, base = latest.current.playback.changed) {
       if (!latest.current.canControl) { sync(); return; }
-      queued = { ...queued, ...change };
+      queued = { base, change: { ...(queued?.base === base ? queued.change : undefined), ...change } };
       window.clearTimeout(changesTimer);
       changesTimer = window.setTimeout(flush, 100);
     }
@@ -267,31 +340,38 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
         return;
       }
       const { playback } = latest.current;
-      const sent = pending?.base === playback.changed ? pending.playing : undefined;
-      if (!playing && document.hidden && queued?.playing !== true && sent !== true) return;
-      if (playing === (queued?.playing ?? sent ?? playback.playing)) return;
+      const sent = pending?.base === playback.changed ? pending.change.playing : undefined;
+      if (!playing && document.hidden && queued?.change.playing !== true && sent !== true) return;
+      if (playing === (queued?.change.playing ?? sent ?? playback.playing)) return;
       report({ playing });
     }
 
     function reportSeek(payload?: unknown) {
       if (!vod || !ready || !player) return;
+      const { playback } = latest.current;
+      const base = playback.changed;
+      const receivedAt = Date.now();
       const position = seekPosition(payload);
-      const predicted = anticipatedSeek;
-      if (predicted && position !== undefined && Date.now() < predicted.until && Math.abs(position - predicted.position) < 1.2) return;
+      if (position !== undefined && sentSeeks.some((entry) => receivedAt < entry.until && Math.abs(position - entry.position) < 1.15)) return;
+      const ambiguous = position === undefined && sentSeeks.some((entry) => receivedAt < entry.until);
+      if (ambiguous && rateAvailable) probeRate(playback.rate, receivedAt, true);
       window.clearTimeout(seekTimer);
       seekTimer = window.setTimeout(() => {
         seekTimer = undefined;
-        if (!player || !ready || !active) return;
-        const time = position ?? player.getCurrentTime();
-        if (predicted && Date.now() < predicted.until && Math.abs(time - predicted.position) < 1.2) return;
-        if (Number.isFinite(time) && Math.abs(time - wantedTime()) > 0.35) report({ position: time });
-      }, 170);
+        if (!player || !ready || !active || base !== latest.current.playback.changed) return;
+        const now = Date.now();
+        const native = currentNativeReading(now);
+        if (ambiguous && (!native || native.seeking || native.sampledAt < receivedAt)) return;
+        const time = position ?? (native ? nativePosition(native, now) : player.getCurrentTime());
+        if (Number.isFinite(time) && Math.abs(time - wantedTime()) > (ambiguous ? 1.2 : 0.35)) report({ position: time }, base);
+      }, ambiguous ? 240 : 170);
     }
 
     function snapshot() {
       if (!ready || !player) return;
       const now = Date.now();
-      const time = vod ? player.getCurrentTime() || 0 : 0;
+      const native = vod ? currentNativeReading(now) : undefined;
+      const time = native ? nativePosition(native, now) : vod ? player.getCurrentTime() || 0 : 0;
       const duration = vod ? player.getDuration() || 0 : 0;
       const drift = vod ? time - Math.min(wantedTime(), duration || Infinity) : 0;
       const published = latest.current.clip.twitch;
@@ -308,7 +388,8 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
         });
       }
       reading.current = { time, duration, rate: rateAvailable ? observedRate : 1,
-        mode: offline ? -1 : ended ? 0 : localPlaying ? 1 : 2, drift };
+        mode: offline ? -1 : ended ? 0 : native?.seeking || (native?.playing && native.ready < 3) ? 3
+          : (native?.playing ?? localPlaying) ? 1 : 2, drift };
       latest.current.onReading(reading.current);
       if (now >= soundUntil && latest.current.onSound) {
         const level = Math.round(player.getVolume() * 100);

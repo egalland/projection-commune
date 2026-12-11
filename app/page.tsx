@@ -146,7 +146,8 @@ export default function Page() {
   const titleLookup = useRef({ code: "", attempts: new Map<string, number>(), inFlight: false });
   const [reading, setReading] = useState<PlayerReading | null>(null);
   const [clock, setClock] = useState(0);
-  const pendingSeek = useRef<{ code: string; key: string; position: number; at: number; playing: boolean } | null>(null);
+  const pendingSeek = useRef<{ code: string; key: string; position: number } | null>(null);
+  const displayedClock = useRef<{ code: string; key?: string; changed: number; position: number } | null>(null);
   const [playlist, setPlaylist] = useState("");
   const [playlistURL, setPlaylistURL] = useState("");
   const [playlistIds, setPlaylistIds] = useState<string[] | null>(null);
@@ -276,13 +277,11 @@ export default function Page() {
   }, [room?.code, state]);
 
   function roomClock(snapshot: Snapshot) {
-    const now = Date.now();
-    const playback = snapshot.state.playback;
     const seek = pendingSeek.current;
     if (seek && seek.code === snapshot.code && seek.key === snapshot.state.current?.key) {
-      return seek.position + (seek.playing ? (now - seek.at) * playback.rate / 1000 : 0);
+      return seek.position;
     }
-    return positionAt(playback, now + offset.current);
+    return positionAt(snapshot.state.playback, Date.now() + offset.current);
   }
 
   function accept(result: Awaited<ReturnType<typeof request>>) {
@@ -389,12 +388,25 @@ export default function Page() {
   useEffect(() => {
     function tick() {
       const active = live.current;
-      if (active) setClock(roomClock(active));
+      if (!active) return;
+      const { code, state: { current, playback } } = active;
+      const key = current?.key;
+      const projected = roomClock(active);
+      const seek = pendingSeek.current;
+      if (seek?.code === code && seek.key === key) {
+        setClock(projected);
+        return;
+      }
+      const prior = displayedClock.current;
+      const sameAnchor = prior?.code === code && prior.key === key && prior.changed === playback.changed;
+      const position = playback.playing && sameAnchor ? Math.max(prior.position, projected) : projected;
+      displayedClock.current = { code, key, changed: playback.changed, position };
+      setClock(position);
     }
     tick();
     const timer = window.setInterval(tick, 300);
     return () => window.clearInterval(timer);
-  }, [state?.playback]);
+  }, [room?.code, current?.key, state?.playback.changed]);
 
   useEffect(() => {
     if (!notice) return;
@@ -557,10 +569,7 @@ export default function Page() {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
     if (!currentRoom?.canControl || !clip || clip.twitch?.kind === "live" && position !== undefined && playing === undefined) return;
-    const seek = position === undefined ? null : {
-      code: currentRoom.code, key: clip.key, position, at: Date.now(),
-      playing: playing ?? currentRoom.state.playback.playing,
-    };
+    const seek = position === undefined ? null : { code: currentRoom.code, key: clip.key, position };
     if (seek) {
       pendingSeek.current = seek;
       setClock(seek.position);
