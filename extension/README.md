@@ -29,6 +29,8 @@ Sur une page de rediffusion Twitch (`twitch.tv/videos/…`), clique sur **Ajoute
 
 Pour synchroniser la vitesse dans le lecteur Twitch du salon, installez l’extension des deux côtés. Autorise son accès à Twitch si le navigateur te le demande, puis actualise le salon et utilise **Vitesse du salon**.
 
+La version 1.7.1 utilise la position du lecteur natif pour réduire les recalages pendant la lecture accélérée. Après la mise à jour, actualise le salon pour appliquer le changement.
+
 ## Mettre à jour l’extension
 
 À partir de la version 1.6.1, un **!** signale une nouvelle version sur l’icône de La commune dans le navigateur et en haut de son panneau. Depuis la version 1.6.2, clique sur le **!** du panneau pour télécharger directement le ZIP. L’extension vérifie au démarrage du navigateur, environ chaque heure et à l’ouverture du panneau. La version installée et le bouton **Vérifier la mise à jour** apparaissent en bas.

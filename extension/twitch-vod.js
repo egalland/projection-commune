@@ -26,6 +26,13 @@
       try { video.playbackRate = message.rate; } catch { /* Report the rate the player kept. */ }
     }
     const rate = video.playbackRate;
-    if (rates.has(rate)) window.parent.postMessage({ type: "projection-twitch-vod-state", id, rate }, salonOrigin);
+    if (!rates.has(rate)) return;
+    const position = video.currentTime;
+    const sampledAt = Date.now();
+    const ready = video.readyState;
+    const sample = Number.isFinite(position) && position >= 0 && Number.isInteger(ready) && ready >= 1 && ready <= 4
+      ? { position, sampledAt, playing: !video.paused && !video.ended, seeking: video.seeking, ready }
+      : {};
+    window.parent.postMessage({ type: "projection-twitch-vod-state", id, rate, ...sample }, salonOrigin);
   });
 })();

@@ -42,7 +42,7 @@ Sur Prime Video et Netflix, clique sur la pastille **LC** pour ajouter le titre 
 
 Colle le lien d’une chaîne Twitch pour suivre son direct, ou un lien `twitch.tv/videos/…` pour une rediffusion. Depuis une page de rediffusion Twitch, l’extension La commune **1.7.0** permet aussi de cliquer sur **Ajouter au salon**. La vidéo rejoint la playlist associée. Ce bouton apparaît sur les pages de rediffusion.
 
-Les rediffusions disposent de la barre de lecture du salon avec lecture, pause et position partagées. Pour synchroniser la vitesse, installez l’extension **1.7.0** sur chaque navigateur, autorisez son accès à Twitch, puis actualisez le salon. Le réglage **Vitesse du salon** va de 0,25× à 2×. Pour un direct, chaque lecteur suit le flux Twitch avec le délai de sa connexion.
+Les rediffusions disposent de la barre de lecture du salon avec lecture, pause et position partagées. Pour synchroniser la vitesse et la position à partir du lecteur Twitch, installez l’extension **1.7.1** sur chaque navigateur, autorisez son accès à Twitch, puis actualisez le salon. Le réglage **Vitesse du salon** va de 0,25× à 2×. Pour un direct, chaque lecteur suit le flux Twitch avec le délai de sa connexion.
 
 Sur une petite fenêtre, agrandis le lecteur ou utilise **Ouvrir sur Twitch**. Les liens YouTube Live de type `youtube.com/live/…` se collent dans le même champ et utilisent le lecteur YouTube.
 

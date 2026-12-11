@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "La commune",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Ajoutez YouTube et les rediffusions Twitch à La commune, partagez la vitesse Twitch et synchronisez Prime Video et Netflix.",
   "permissions": ["storage", "activeTab", "alarms"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
