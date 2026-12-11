@@ -83,7 +83,7 @@
     notice = "";
     draw();
     try {
-      const answer = await chrome.runtime.sendMessage({ action: "twitch-add", id, code, title: displayTitle() });
+      const answer = await chrome.runtime.sendMessage({ action: "twitch-add", id, code, url: location.href, title: displayTitle() });
       if (version !== revision) return;
       if (answer?.ok) room = answer.room;
       else notice = answer?.error || "Impossible d’ajouter la rediffusion.";
@@ -101,7 +101,7 @@
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.action !== "twitch-page" || sender.id !== chrome.runtime.id) return;
     reviewPage();
-    reply(id ? { id, title: displayTitle() } : null);
+    reply(id ? { id, url: location.href, title: displayTitle() } : null);
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes["projection-room"]) return;
