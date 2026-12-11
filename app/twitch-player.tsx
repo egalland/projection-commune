@@ -168,7 +168,8 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
     }
 
     function probeRate(rate: number, now: number) {
-      const frame = targetHost.querySelector<HTMLIFrameElement>(`iframe[src^="${twitchOrigin}/"]`)?.contentWindow ?? null;
+      const frame = Array.from(targetHost.querySelectorAll("iframe"))
+        .find((element) => element.src.startsWith(`${twitchOrigin}/`))?.contentWindow ?? null;
       if (rateFrame !== frame) {
         rateFrame = frame;
         observedRate = 1;
