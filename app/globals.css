@@ -824,6 +824,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .twitch-player, .twitch-player iframe { display: block; width: 100%; height: 100%; border: 0; }
 .twitch-live-label { margin-inline-end: auto; color: #e2c7ff; font-size: 13px; font-weight: 700; }
 .twitch-blocked { color: #eee0ff; font-size: 12px; }
+.twitch-speed-help { color: #e2c7ff; font-size: 12px; text-underline-offset: 3px; }
+.room-view .player-card[data-twitch-vod]:fullscreen { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .room-view .player-tools { padding-block: 6px; border-top: 1px solid #3b425d; }
 .room-view .play-control { background: #334436; color: var(--lime); }
 .room-view .play-control:hover:not(:disabled) { background: #455843; color: #f0ffce; }
@@ -1230,7 +1232,7 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   gap: 5px; width: max-content; max-width: calc(100% - 14px);
   text-align: center;
 }
-.draw-game-meta, .draw-game-role, .draw-game-waiting {
+.draw-game-meta, .draw-game-role, .draw-game-lobby {
   color: #fbfaff; background: var(--drawing-surface); border: 1px solid var(--drawing-border);
   font-size: clamp(10px, 2.45cqw, 13px); padding: 4px 8px; border-radius: 9px;
 }
@@ -1286,6 +1288,12 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-rank { color: #d3caef; }
 .draw-game-player { max-width: min(95px, 23cqw); overflow: hidden; text-overflow: ellipsis; }
 .draw-game-standings li > strong { font-variant-numeric: tabular-nums; }
+.draw-game-lobby, .draw-game-lobby-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px;
+}
+.draw-game-lobby .button, .draw-game-join {
+  min-height: 30px; padding: 3px 8px; font-size: clamp(11px, 2.7cqw, 13px); pointer-events: auto;
+}
 .draw-game-tools {
   position: absolute; z-index: 2; top: 50%; left: 7px; translate: 0 -50%;
   display: grid; gap: 5px; padding: 4px; border: 1px solid var(--drawing-border); border-radius: 13px;
@@ -1301,10 +1309,6 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
   width: 17px; height: 17px; padding: 0; border: 1px solid #fff9; border-radius: 5px; cursor: pointer;
 }
 .draw-game-ink[aria-pressed="true"], .draw-game-ink:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
-.draw-game-waiting {
-  position: absolute; top: 50%; left: 50%; translate: -50% -50%; margin: 0; width: max-content;
-  max-width: calc(100% - 15px); text-align: center; padding: 8px 12px;
-}
 .draw-game-results {
   position: absolute; z-index: 2; inset: calc(var(--drawing-ui-top) + 39px) 0 8px;
   display: grid; align-content: start; gap: 8px; width: min(295px, calc(100% - 18px)); height: fit-content;
@@ -1321,6 +1325,8 @@ body:has(.screen-app) { min-width: 0; overflow: clip; }
 .draw-game-results .button { min-height: 32px; justify-content: center; }
 @container drawing-stage (max-height: 245px) {
   .draw-game-head { gap: 3px; }
+  .draw-game-lobby { gap: 3px; padding: 3px 5px; }
+  .draw-game-lobby .button, .draw-game-join { min-height: 26px; }
   .draw-game-prompt { gap: 4px; padding: 4px 6px; }
   .draw-game-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .draw-game-choice { min-height: 32px; padding-inline: 5px; }

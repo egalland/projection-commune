@@ -18,6 +18,9 @@ export type DrawingGameStroke = {
 export type DrawingGameGuess = "correct" | "close" | "wrong" | "ignored";
 export type DrawingGame = {
   phase: "waiting" | "choosing" | "drawing" | "reveal" | "finished";
+  started: boolean;
+  isPlayer: boolean;
+  activePlayers: number;
   round: number;
   rounds: typeof drawingGameRounds;
   roundId: string;

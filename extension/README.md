@@ -1,6 +1,6 @@
 # Extension La commune
 
-L’extension associe Chrome, Edge ou Brave à un salon La commune pour ajouter des titres YouTube et synchroniser Prime Video et Netflix.
+L’extension associe Chrome, Edge ou Brave à un salon La commune pour ajouter des titres YouTube et des rediffusions Twitch, ou synchroniser Prime Video et Netflix.
 
 1. Décompresse l’archive. Dans les extensions du navigateur, active **Mode développeur**. Sur Chrome, la page s’appelle `chrome://extensions`. Sur Edge, utilise `edge://extensions`. Sur Brave, utilise `brave://extensions`.
 2. Clique sur **Charger l’extension non empaquetée** et sélectionne le dossier contenant `manifest.json`.
@@ -22,6 +22,12 @@ Chaque participant associe son extension au même salon. Sur Prime Video ou Netf
 Chacun lance le même titre depuis sa propre session. L’extension synchronise la lecture, la pause et la position avec le salon. Le lecteur du service conserve ses commandes de volume, de pistes audio et de sous-titres. Le chat reste disponible dans l’onglet La commune.
 
 Sur Prime Video et Netflix, clique sur la pastille **LC** pour retrouver **Ajouter au salon**. Le volet propose aussi **Ouvrir le titre du salon** pour rejoindre le film ou l’épisode sélectionné. Il se replie au démarrage ou au changement de vidéo. Échap ou un clic à côté le referme aussi.
+
+## Rediffusions Twitch
+
+Sur une page de rediffusion Twitch (`twitch.tv/videos/…`), clique sur **Ajouter au salon** ou utilise **Ajouter la vidéo ouverte** dans le panneau de l’extension. Lance ensuite la rediffusion depuis la playlist de ton salon.
+
+Pour synchroniser la vitesse dans le lecteur Twitch du salon, installez l’extension des deux côtés. Autorise son accès à Twitch si le navigateur te le demande, puis actualise le salon et utilise **Vitesse du salon**.
 
 ## Mettre à jour l’extension
 

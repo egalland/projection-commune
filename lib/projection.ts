@@ -9,7 +9,7 @@ export type ClipSource = keyof typeof clipSources;
 export const streamingLabels = { prime: "Prime Video", netflix: "Netflix" } as const;
 export type StreamingProvider = keyof typeof streamingLabels;
 type StreamingVideo = { url: string; duration?: number };
-type TwitchVideo = { kind: "live" | "video"; url: string };
+type TwitchVideo = { kind: "live"; url: string } | { kind: "video"; url: string; duration?: number };
 
 export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
@@ -68,6 +68,7 @@ export function needsYoutubeTitle(clip: Clip) {
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+export const twitchVideoLimit = 48 * 3600;
 
 function youtubeURL(input: string) {
   try {
@@ -157,7 +158,7 @@ const twitchSiteRoutes = new Set([
 function linkStart(value: string) {
   const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value);
   const start = /^\d+$/.test(value) ? Number(value) : Number(match?.[1] || 0) * 3600 + Number(match?.[2] || 0) * 60 + Number(match?.[3] || 0);
-  return Math.min(start, 43200);
+  return Math.min(start, twitchVideoLimit);
 }
 
 export function twitchLink(input: string): { id: string; start: number; twitch: TwitchVideo } | null {

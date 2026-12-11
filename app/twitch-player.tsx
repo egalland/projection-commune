@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef } from "react";
-import { positionAt, type Clip, type Playback } from "@/lib/projection";
+import { positionAt, twitchVideoLimit, type Clip, type Playback } from "@/lib/projection";
 import type { PlayerHandle, PlayerReading, YoutubeSound } from "./player";
 
 type PlaybackChange = { position?: number; playing?: boolean };
@@ -30,6 +30,8 @@ type TwitchOptions = {
 type TwitchConstructor = (new (id: string, options: TwitchOptions) => TwitchTarget) & Partial<Record<TwitchEvent, string>>;
 type TwitchWindow = Window & { Twitch?: { Player?: TwitchConstructor } };
 
+const twitchOrigin = "https://player.twitch.tv";
+const rateMessage = "projection-twitch-vod";
 let sdkPromise: Promise<TwitchConstructor> | undefined;
 
 function twitchSDK() {
@@ -43,7 +45,7 @@ function twitchSDK() {
       reject(new Error("Le lecteur Twitch n’a pas pu se charger."));
     };
     const timeout = window.setTimeout(fail, 8500);
-    script.src = "https://player.twitch.tv/js/embed/v1.js";
+    script.src = `${twitchOrigin}/js/embed/v1.js`;
     script.onload = () => {
       if (!page.Twitch?.Player) { fail(); return; }
       window.clearTimeout(timeout);
@@ -82,6 +84,8 @@ type Props = {
   onEnded(duration: number): void;
   onBlocked(blocked: boolean): void;
   onError(message: string): void;
+  onRateSupport?(available: boolean): void;
+  onVideoDuration?(duration: number): Promise<boolean>;
 };
 
 type Controller = {
@@ -129,6 +133,13 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
     let seekTimer: number | undefined;
     let reportedSound: YoutubeSound | undefined;
     let soundUntil = 0;
+    let rateFrame: Window | null = null;
+    let observedRate = 1;
+    let rateAvailable = false;
+    let rateSeenAt = 0;
+    let rateProbeAt = 0;
+    let reportedDuration: number | undefined;
+    let durationRetryAt = 0;
     reading.current = null;
 
     function setBlocked(value: boolean) {
@@ -150,10 +161,42 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
       return positionAt(playback, Date.now() + offset);
     }
 
+    function setRateSupport(available: boolean) {
+      if (rateAvailable === available) return;
+      rateAvailable = available;
+      latest.current.onRateSupport?.(available);
+    }
+
+    function probeRate(rate: number, now: number) {
+      const frame = targetHost.querySelector<HTMLIFrameElement>(`iframe[src^="${twitchOrigin}/"]`)?.contentWindow ?? null;
+      if (rateFrame !== frame) {
+        rateFrame = frame;
+        observedRate = 1;
+        rateSeenAt = 0;
+        rateProbeAt = 0;
+      }
+      setRateSupport(Boolean(frame && now - rateSeenAt < 4000));
+      if (!frame || now - rateProbeAt < 450) return;
+      rateProbeAt = now;
+      const change = rateAvailable && observedRate !== rate;
+      frame.postMessage({ type: rateMessage, action: change ? "rate" : "state", id: clipId, ...(change ? { rate } : {}) }, twitchOrigin);
+    }
+
+    function receiveRate(event: MessageEvent) {
+      if (event.origin !== twitchOrigin || !rateFrame || event.source !== rateFrame) return;
+      const data = event.data;
+      if (data?.type !== `${rateMessage}-state` || data.id !== clipId || typeof data.rate !== "number"
+        || !Number.isFinite(data.rate) || data.rate <= 0) return;
+      observedRate = data.rate;
+      rateSeenAt = Date.now();
+      setRateSupport(true);
+    }
+
     function sync(input?: PlaybackChange) {
       if (!player || !ready || offline) return;
       const { playback } = latest.current;
       const now = Date.now();
+      if (vod) probeRate(playback.rate, now);
       if (pending && (pending.base !== playback.changed || now >= pending.until)) pending = undefined;
       if (!input && (queued || pending || seekTimer !== undefined)) return;
       const changed = applied !== playback.changed;
@@ -168,7 +211,8 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
         if (duration > 0) {
           const position = Math.min(duration, Math.max(0, expected));
           const drift = Math.abs(time - position);
-          if (input?.position !== undefined || (!buffering && drift > (playing ? 0.9 : 0.4)
+          const matchingRate = playback.rate === (rateAvailable ? observedRate : 1);
+          if (input?.position !== undefined || (!buffering && (matchingRate || changed) && drift > (playing ? 1.15 : 0.4)
             && (changed || !anticipatedSeek || now >= anticipatedSeek.until))) {
             anticipatedSeek = { position, until: now + 1900 };
             window.clearTimeout(seekTimer);
@@ -249,7 +293,21 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
       const time = vod ? player.getCurrentTime() || 0 : 0;
       const duration = vod ? player.getDuration() || 0 : 0;
       const drift = vod ? time - Math.min(wantedTime(), duration || Infinity) : 0;
-      reading.current = { time, duration, rate: 1, mode: offline ? -1 : ended ? 0 : localPlaying ? 1 : 2, drift };
+      const published = latest.current.clip.twitch;
+      const normalizedDuration = Math.round(duration * 1000) / 1000;
+      if (published?.kind === "video" && normalizedDuration > 0 && normalizedDuration <= twitchVideoLimit
+        && normalizedDuration !== reportedDuration && normalizedDuration !== published.duration && now >= durationRetryAt
+        && latest.current.onVideoDuration) {
+        reportedDuration = normalizedDuration;
+        void latest.current.onVideoDuration(normalizedDuration).then((success) => {
+          if (!success && reportedDuration === normalizedDuration) {
+            reportedDuration = undefined;
+            durationRetryAt = Date.now() + 2500;
+          }
+        });
+      }
+      reading.current = { time, duration, rate: rateAvailable ? observedRate : 1,
+        mode: offline ? -1 : ended ? 0 : localPlaying ? 1 : 2, drift };
       latest.current.onReading(reading.current);
       if (now >= soundUntil && latest.current.onSound) {
         const level = Math.round(player.getVolume() * 100);
@@ -264,6 +322,7 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
     }
 
     controller.current = { command: (input = {}) => sync(input), sync: () => sync(), setSound };
+    if (vod) window.addEventListener("message", receiveRate);
     const startup = window.setTimeout(() => {
       if (active && !ready) latest.current.onError("Le lecteur Twitch ne répond pas.");
     }, 14000);
@@ -316,6 +375,10 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
 
     return () => {
       active = false;
+      if (vod) {
+        window.removeEventListener("message", receiveRate);
+        setRateSupport(false);
+      }
       controller.current = null;
       reading.current = null;
       window.clearTimeout(startup);

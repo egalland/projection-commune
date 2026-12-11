@@ -42,6 +42,8 @@ type Round = {
 };
 type GameState = {
   phase: DrawingGame["phase"];
+  started?: boolean;
+  activePlayers?: number;
   round: number;
   turn: Round | null;
   endsAt: number | null;
@@ -66,11 +68,9 @@ async function gameClients(code: string, token: string, now: number) {
   return clients.map(({ token, name }) => ({ token, name }));
 }
 
-function newGame(token: string, clients: Client[]): GameState {
-  const starter = clients.find((client) => client.token === token)!;
-  const players = [starter, ...clients.filter((client) => client.token !== token)].slice(0, maxPlayers)
-    .map((client) => ({ ...client, points: 0 }));
-  return { phase: "waiting", round: 0, turn: null, endsAt: null, players, usedWords: [] };
+function newGame(players: Player[] = []): GameState {
+  return { phase: "waiting", started: false, activePlayers: players.length, round: 0, turn: null, endsAt: null,
+    players: players.map((player) => ({ ...player, points: 0 })), usedWords: [] };
 }
 
 function randomIndex(length: number) {
@@ -117,19 +117,19 @@ function allGuessed(turn: Round, active: Set<string>) {
 
 function advance(state: GameState, clients: Client[], now: number) {
   const active = new Set<string>();
-  if (state.phase === "finished") return { active, changed: false };
   let changed = false;
   for (const client of clients) {
     const player = state.players.find((player) => player.token === client.token);
-    if (!player) {
-      if (state.players.length >= maxPlayers) continue;
-      state.players.push({ ...client, points: 0 });
-      changed = true;
-    } else if (player.name !== client.name) {
+    if (!player) continue;
+    if (player.name !== client.name) {
       player.name = client.name;
       changed = true;
     }
     active.add(client.token);
+  }
+  if (state.activePlayers !== active.size) {
+    state.activePlayers = active.size;
+    changed = true;
   }
   if (state.phase === "choosing" && state.turn && state.endsAt !== null) {
     if (active.size < 2 || !active.has(state.turn.artist)) {
@@ -161,7 +161,8 @@ function advance(state: GameState, clients: Client[], now: number) {
     state.endsAt = null;
     changed = true;
   }
-  if (state.phase === "waiting" && active.size >= 2) {
+  // Saved games from before the lobby already used the active roster to resume their rounds.
+  if (state.phase === "waiting" && state.started !== false && active.size >= 2) {
     startRound(state, active, now);
     changed = true;
   }
@@ -271,12 +272,14 @@ function snapshot(raw: GameState | null, revision: number, now: number, token: s
   if (raw) {
     const choosing = raw.phase === "choosing";
     const turn = choosing || raw.phase === "drawing" || raw.phase === "reveal" ? raw.turn : null;
-    const isArtist = turn?.artist === token;
+    const isPlayer = raw.players.some((player) => player.token === token);
+    const isArtist = isPlayer && turn?.artist === token;
     const word = !choosing && turn?.wordIndex != null ? words[turn.wordIndex] : undefined;
     const letters = word === undefined ? [] : Array.from(word, (letter, index) =>
       raw.phase === "reveal" || !/\p{L}/u.test(letter) || turn?.hintShown && turn.hintIndex === index ? letter : "_");
     game = {
-      phase: raw.phase, round: raw.round, rounds: drawingGameRounds, roundId: turn?.id ?? "", canvasVersion: turn?.canvasVersion ?? 0,
+      phase: raw.phase, started: raw.started !== false, isPlayer, activePlayers: raw.activePlayers ?? 0,
+      round: raw.round, rounds: drawingGameRounds, roundId: turn?.id ?? "", canvasVersion: turn?.canvasVersion ?? 0,
       artistName: raw.players.find((player) => player.token === turn?.artist)?.name ?? "", isArtist,
       solved: turn?.solved.includes(token) ?? false, word: isArtist || raw.phase === "reveal" ? word : undefined,
       wordChoices: choosing && isArtist ? turn?.wordChoices?.map((index) => words[index]) : undefined,
@@ -291,26 +294,59 @@ function snapshot(raw: GameState | null, revision: number, now: number, token: s
 
 export async function roomDrawingGame(code: string, token: string, input?: Record<string, unknown>) {
   const clients = await gameClients(code, token, Date.now());
+  const own = clients.find((client) => client.token === token)!;
   const db = getDb();
   let action = input?.action ?? "read";
-  if (typeof action !== "string" || !["read", "start", "stop", "toggle", "replay", "choose", "guess", "stroke", "undo", "clear"].includes(action)
+  if (typeof action !== "string" || !["read", "open", "join", "leave", "start", "stop", "toggle", "replay", "choose", "guess", "stroke", "undo", "clear"].includes(action)
     || (input && action === "read")) throw new RequestError(400, "Action de jeu inconnue.");
   for (let attempt = 0; attempt < 8; attempt++) {
     const row = await db.select().from(drawingGames).where(eq(drawingGames.code, code)).get();
     const now = Date.now();
     const previousRevision = row?.revision ?? 0;
     let state: GameState | null = row?.state ? JSON.parse(row.state) : null;
-    if (action === "toggle") action = state ? "stop" : "start";
+    if (action === "toggle") action = state ? "stop" : "open";
     let changed = false;
+    if (state?.started === undefined && state?.phase === "waiting" && !state.round && !state.turn) {
+      state = newGame();
+      changed = true;
+    }
     if (action === "stop" && state) {
       state = null;
       changed = true;
-    } else if (action === "start" && !state || action === "replay" && state?.phase === "finished") {
-      state = newGame(token, clients);
+    } else if ((action === "open" || action === "start") && !state) {
+      state = newGame();
+      action = "open";
       changed = true;
+    }
+    if (action === "join") {
+      if (!state || state.phase === "finished") throw new RequestError(409, "La prochaine partie n’est pas encore ouverte.");
+      if (!state.players.some((player) => player.token === token)) {
+        if (state.players.length >= maxPlayers) throw new RequestError(409, "La partie est complète.");
+        state.players.push({ ...own, points: 0 });
+        changed = true;
+      }
+    } else if (action === "leave" && state?.started === false) {
+      const roster = state.players.filter((player) => player.token !== token);
+      changed ||= roster.length !== state.players.length;
+      state.players = roster;
     }
     const stage = state ? advance(state, clients, now) : { active: new Set<string>(), changed: false };
     changed ||= stage.changed;
+    if (action === "start" && state?.started === false) {
+      if (!stage.active.has(token)) throw new RequestError(403, "Rejoins la partie avant de la lancer.");
+      if (stage.active.size < 2) throw new RequestError(409, "Il faut au moins deux joueurs inscrits pour commencer.");
+      state.started = true;
+      startRound(state, stage.active, now);
+      changed = true;
+    } else if (action === "replay" && state?.phase === "finished") {
+      if (!stage.active.has(token)) throw new RequestError(403, "Seul un joueur de cette partie peut relancer.");
+      state = newGame(state.players.filter((player) => stage.active.has(player.token)));
+      if (stage.active.size >= 2) {
+        state.started = true;
+        startRound(state, stage.active, now);
+      }
+      changed = true;
+    }
     if (action === "choose" && input) changed = applyChoice(input, state, token, now) || changed;
     let guess: DrawingGameGuess | undefined;
     if (action === "guess" && input) {

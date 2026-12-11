@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, videoLink,
+import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, twitchVideoLimit, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
 import { PlaybackTimeline } from "./playback-timeline";
@@ -123,6 +123,8 @@ export default function Page() {
   const [twitchSound, setTwitchSound] = useState<YoutubeSound | null>(null);
   const [twitchFits, setTwitchFits] = useState(false);
   const [twitchRetry, setTwitchRetry] = useState(0);
+  const [twitchRateClip, setTwitchRateClip] = useState<string>();
+  const [twitchFullscreen, setTwitchFullscreen] = useState(false);
   const sound = youtubeSound ?? { level: 100, muted: false };
   const youtubeMuted = sound.muted || sound.level === 0;
   function changeYoutubeSound(next: YoutubeSound) {
@@ -154,6 +156,7 @@ export default function Page() {
   const [copied, setCopied] = useState(false);
   const player = useRef<PlayerHandle>(null);
   const stageSlot = useRef<HTMLDivElement>(null);
+  const playerCard = useRef<HTMLElement>(null);
   const drawing = useRoomDrawingGame({ code: room?.code, getToken, onError: setNotice });
   const fileInput = useRef<HTMLInputElement>(null);
   const filmUpload = useRef<{ code: string; controller: AbortController } | null>(null);
@@ -172,7 +175,9 @@ export default function Page() {
   const stream = clipStream(current);
   const twitch = current?.twitch;
   const twitchLive = twitch?.kind === "live";
+  const twitchVod = twitch?.kind === "video";
   const isTwitch = Boolean(twitch);
+  const twitchRateReady = twitchVod && Boolean(current && twitchRateClip === current.key);
   const directHost = Boolean(current?.direct && vlcHostClip === current.key);
   const audioTracks = current?.direct?.audioTracks ?? [];
   const subtitleTracks = current?.direct?.subtitles ?? [];
@@ -183,7 +188,8 @@ export default function Page() {
   const youtubeId = embeddedControls ? current.id : undefined;
   const chapters = chapterMetadata?.id === youtubeId ? chapterMetadata?.chapters : undefined;
   const bitmapCaptions = subtitleTrack !== undefined && current?.direct?.bitmapSubtitles?.includes(subtitleTrack);
-  const duration = twitchLive ? 0 : stream ? stream.duration ?? 0 : reading?.duration ?? current?.direct?.duration ?? 0;
+  const duration = twitchLive ? 0 : stream ? stream.duration ?? 0
+    : (twitchVod ? twitch.duration : undefined) ?? reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
   const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
   const upcoming = nextPlaylistClip(playlistEntries, current?.key);
@@ -229,6 +235,18 @@ export default function Page() {
     measure();
     return () => observer.disconnect();
   }, [isTwitch]);
+
+  useEffect(() => {
+    const update = () => setTwitchFullscreen(Boolean(playerCard.current && document.fullscreenElement === playerCard.current));
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
+  useEffect(() => {
+    if (!twitchVod && playerCard.current && document.fullscreenElement === playerCard.current) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, [twitchVod]);
 
   useEffect(() => {
     const list = playlistList.current;
@@ -565,8 +583,9 @@ export default function Page() {
   function changeRate(rate: number, base?: number) {
     const currentRoom = live.current;
     const clip = currentRoom?.state.current;
-    if (!currentRoom?.canControl || !clip || !currentRoom.state.rates.includes(rate)) return;
-    if (base === undefined) player.current?.command({ rate });
+    if (!currentRoom?.canControl || !clip || !currentRoom.state.rates.includes(rate)
+      || (clip.twitch?.kind === "video" && twitchRateClip !== clip.key)) return;
+    if (base === undefined && !clip.twitch) player.current?.command({ rate });
     sendPlayback({ action: "rate", key: clip.key, rate, base }, currentRoom.code);
   }
 
@@ -687,7 +706,7 @@ export default function Page() {
 
   function adjustClock(by: number) {
     const active = live.current;
-    if (active) updatePlayback(Math.min(duration || 43200, Math.max(0, roomClock(active) + by)));
+    if (active) updatePlayback(Math.min(duration || (twitchVod ? twitchVideoLimit : 43200), Math.max(0, roomClock(active) + by)));
   }
 
   function togglePlayback() {
@@ -706,7 +725,7 @@ export default function Page() {
     ? guessFeedback.result : null;
   const drawingToggle = room && <button type="button" className={cinema.active ? "button secondary" : "icon-btn"}
     aria-label="Trait commun" aria-pressed={drawing.active} disabled={drawing.busy}
-    title={drawing.active ? "Arrêter Trait commun" : "Lancer Trait commun"} data-deposit-control
+    title={drawing.active ? "Arrêter Trait commun" : "Ouvrir Trait commun"} data-deposit-control
     onClick={() => { setGuessFeedback(null); void drawing.toggle(); }}>
     <Gamepad2 size={17} aria-hidden="true"/>{cinema.active && <span>Trait commun</span>}
   </button>;
@@ -715,6 +734,19 @@ export default function Page() {
     setCinemaControls(true);
     setCinemaAdd(false);
     void cinema.toggle();
+  }
+
+  function resizeTwitchPlayer() {
+    const target = twitchVod ? playerCard.current : stageSlot.current;
+    if (!target?.requestFullscreen) {
+      setNotice("Agrandis la fenêtre pour afficher le lecteur Twitch.");
+      return;
+    }
+    if (document.fullscreenElement === target) {
+      if (twitchVod) void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    void target.requestFullscreen().catch(() => setNotice("Agrandis la fenêtre pour afficher le lecteur Twitch."));
   }
 
   return (
@@ -751,7 +783,7 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag">{twitch ? <><TvMinimalPlay size={20}/> Twitch</> : stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
+            <span className="source-tag">{twitch ? <><TvMinimalPlay size={20}/> {twitchLive ? "Twitch" : "Rediffusion Twitch"}</> : stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
               ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
@@ -773,7 +805,7 @@ export default function Page() {
 
         <div className="layout">
           <div className="main-column">
-            <section className="player-card" aria-label="Lecteur du salon">
+            <section className="player-card" ref={playerCard} data-twitch-vod={twitchVod || undefined} aria-label="Lecteur du salon">
               <div className="stage-slot" ref={stageSlot} data-twitch={twitch ? (twitchFits && !playerError ? "player" : "fallback") : undefined}
                 data-embedded-controls={embeddedControls || undefined}
                 data-bitmap-captions={bitmapCaptions || undefined}><div className="stage" data-signal-zone={twitch ? undefined : "stage"}>
@@ -781,17 +813,15 @@ export default function Page() {
                   ? <TwitchPlayer key={`${current.key}/${twitchRetry}`} ref={player} clip={current}
                     playback={state!.playback} offset={offset.current} canControl={canControl} sound={twitchSound} onSound={setTwitchSound}
                     onReading={setReading} onEnded={(length) => onEnded(current.key, length)} onBlocked={setBlocked} onError={setPlayerError}
-                    onNativePlayback={(input, base) => nativePlayback(input, base, current.key)}/>
+                    onNativePlayback={(input, base) => nativePlayback(input, base, current.key)}
+                    onRateSupport={(available) => setTwitchRateClip((previous) => available ? current.key : previous === current.key ? undefined : previous)}
+                    onVideoDuration={(length) => send({ action: "twitch-info", key: current.key, duration: length })}/>
                   : <div className="empty-stage streaming-stage"><div className="stage-content">
                     <strong>{clipLabel(current)}</strong>
                     <span>{playerError || "Le lecteur Twitch a besoin de plus de place."}</span>
                     {playerError
                       ? <button className="button secondary" type="button" onClick={() => { setPlayerError(""); setTwitchRetry((value) => value + 1); }}>Relancer le lecteur</button>
-                      : <button className="button secondary" type="button" onClick={() => {
-                        const slot = stageSlot.current;
-                        if (!slot?.requestFullscreen || document.fullscreenElement === slot) return;
-                        void slot.requestFullscreen().catch(() => setNotice("Agrandis la fenêtre pour afficher le lecteur Twitch."));
-                      }}><Maximize size={16}/> Agrandir le lecteur</button>}
+                      : <button className="button secondary" type="button" onClick={resizeTwitchPlayer}><Maximize size={16}/> Agrandir le lecteur</button>}
                     <a className="button primary" href={twitch.url} target="_blank" rel="noopener noreferrer">Ouvrir sur Twitch <ExternalLink size={16}/></a>
                   </div></div>) : current && stream ? <div className="empty-stage streaming-stage">
                   <div className="stage-grid" aria-hidden="true"/>
@@ -864,18 +894,23 @@ export default function Page() {
                 {!twitch && <button className="icon-btn cinema-toggle" type="button" aria-label={cinema.active ? "Quitter le plein écran" : "Plein écran du salon"}
                   title={cinema.active ? "Quitter le plein écran" : "Plein écran avec les commandes du salon"}
                   aria-pressed={cinema.active} onClick={toggleCinema}>{cinema.active ? <Minimize size={20}/> : <Maximize size={20}/>}</button>}
+                {twitchVod && <button className="icon-btn cinema-toggle" type="button"
+                  aria-label={twitchFullscreen ? "Quitter le plein écran" : "Plein écran de la rediffusion"}
+                  title={twitchFullscreen ? "Quitter le plein écran" : "Plein écran avec les commandes de lecture"}
+                  aria-pressed={twitchFullscreen} onClick={resizeTwitchPlayer}>{twitchFullscreen ? <Minimize size={20}/> : <Maximize size={20}/>}</button>}
                 {twitch && <a className="icon-btn" href={twitch.url} target="_blank" rel="noopener noreferrer" aria-label="Ouvrir sur Twitch" title="Ouvrir sur Twitch"><ExternalLink size={18}/></a>}
                 {twitch && blocked && playing && !playerError && <span className="twitch-blocked" role="status">Clique sur Lecture dans Twitch.</span>}
                 {cinema.active && !cinemaControls && <button type="button" className="icon-btn" data-deposit-control
                   aria-label="Réafficher l’interface" title="Réafficher l’interface" onClick={() => setCinemaControls(true)}><Eye size={18}/></button>}
               </div>
-              {current && !stream && !twitch && <div className="player-details" data-signal-zone="details">
+              {current && !stream && !twitchLive && <div className="player-details" data-signal-zone="details">
                 <label className="rate-control"><span>Vitesse du salon</span>
-                  <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2}
+                  <select aria-label="Vitesse du salon" value={state?.playback.rate || 1} disabled={!canControl || Boolean(playerError) || !state?.rates || state.rates.length < 2 || (twitchVod && !twitchRateReady)}
                     onChange={(event) => changeRate(Number(event.target.value))}>
                     {(state?.rates ?? [1]).map((rate) => <option key={rate} value={rate}>{playbackRateLabel(rate)}</option>)}
                   </select>
                 </label>
+                {twitchVod && !twitchRateReady && <a className="twitch-speed-help" href="/extension-projection-commune.zip" download>Extension requise pour régler la vitesse Twitch</a>}
                 {embeddedControls && <div className="file-volume youtube-volume" data-deposit-control>
                   <button type="button" className="icon-btn volume-toggle" disabled={Boolean(playerError)}
                     title={youtubeMuted ? "Activer mon son YouTube" : "Couper mon son YouTube"}
@@ -929,10 +964,12 @@ export default function Page() {
                     {subtitleTracks.map((label, index) => <option key={index} value={index}>{label}</option>)}
                   </select>
                 </label>}
-                <RoomEffectButton video/>
+                {!twitch && <RoomEffectButton video/>}
                 {reading && <span className="sync-status" data-player-time={reading.time.toFixed(3)} data-player-rate={reading.rate} data-player-mode={reading.mode} data-player-offset={reading.drift.toFixed(3)}
                   title={`Temps réel du lecteur ${reading.time.toFixed(2)} s. Écart ${reading.drift.toFixed(2)} s.`}>
-                  {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer" : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
+                  {!online ? "Reconnexion…" : reading.mode === 3 ? "Chargement…" : blocked && playing ? "Lecteur à activer"
+                    : twitchVod && state?.playback.rate !== reading.rate ? `Lecteur à ${playbackRateLabel(reading.rate)}`
+                    : Math.abs(reading.drift) < 0.8 ? "Synchronisé" : "Synchronisation…"}
                 </span>}
               </div>}
               </div>

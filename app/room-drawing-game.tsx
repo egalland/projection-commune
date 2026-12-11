@@ -13,7 +13,8 @@ import {
 type DrawAction = { roundId: string; canvasVersion: number } & (
   { action: "stroke" } & DrawingGameStroke | { action: "undo" | "clear" }
 );
-type GameControl = { action: "start" | "stop" | "replay" } | { action: "choose"; round: number; roundId: string; choice: number };
+type GameControl = { action: "open" | "join" | "leave" | "start" | "stop" | "replay" }
+  | { action: "choose"; round: number; roundId: string; choice: number };
 type GameAction = DrawAction | GameControl | { action: "guess"; roundId: string; text: string };
 type LiveGame = { code: string; snapshot: DrawingGameSnapshot; offset: number };
 
@@ -138,8 +139,10 @@ export function useRoomDrawingGame({ code, getToken, onError }: {
   return {
     game, active: Boolean(game), busy, offset: current?.offset ?? 0, roundId,
     isDrawing: game?.phase === "drawing" && game.isArtist,
-    canGuess: game?.phase === "drawing" && !game.isArtist && !game.solved,
-    toggle: () => changeGame({ action: latest.current?.code === code && latest.current?.snapshot.game ? "stop" : "start" }),
+    canGuess: game?.phase === "drawing" && game.isPlayer && !game.isArtist && !game.solved,
+    toggle: () => changeGame({ action: latest.current?.code === code && latest.current?.snapshot.game ? "stop" : "open" }),
+    join: () => changeGame({ action: "join" }), leave: () => changeGame({ action: "leave" }),
+    start: () => changeGame({ action: "start" }),
     replay: () => changeGame({ action: "replay" }), choose, write, guess,
   };
 }
@@ -433,6 +436,7 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
   const choosing = game.phase === "choosing";
   const drawing = game.phase === "drawing";
   const finished = game.phase === "finished";
+  const lobby = game.phase === "waiting" && !game.started;
   const showCanvas = drawing || game.phase === "reveal";
   const letters = game.word ? Array.from(game.word) : game.letters;
   const myPoints = game.scores.find((score) => score.isYou)?.points;
@@ -452,6 +456,26 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
           {myPoints !== undefined && game.round > 0 && !finished && <span className="draw-game-points">{myPoints} pts</span>}
           {game.endsAt !== null && <RoundClock key={game.endsAt} endsAt={game.endsAt} offset={controller.offset}/>}
         </div>
+        {!finished && <div className="draw-game-standings" data-deposit-control>
+          <b>Classement</b>
+          {scores.length ? <ol aria-label={lobby ? "Classement avant la partie" : "Classement en direct"} tabIndex={scores.length > 2 ? 0 : undefined}>
+            {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
+              <span className="draw-game-rank" aria-hidden="true">{index + 1}.</span>
+              <span className="draw-game-player" title={name}>{name}</span>
+              <strong>{points} pts</strong>
+            </li>)}
+          </ol> : <span>Aucun joueur inscrit</span>}
+        </div>}
+        {lobby && <div className="draw-game-lobby" data-deposit-control>
+          <span role="status">{game.activePlayers < 2 ? `${game.activePlayers} / 2 joueurs prêts` : `${game.activePlayers} joueurs prêts`}</span>
+          {game.isPlayer ? <div className="draw-game-lobby-actions">
+            <button type="button" className="button primary"
+              disabled={controller.busy || game.activePlayers < 2} onClick={() => void controller.start()}>Commencer la partie</button>
+            <button type="button" className="button secondary"
+              disabled={controller.busy} onClick={() => void controller.leave()}>Se désinscrire</button>
+          </div> : <button type="button" className="button primary"
+            disabled={controller.busy} onClick={() => void controller.join()}>Rejoindre</button>}
+        </div>}
         {choosing && <div className="draw-game-prompt">
           <strong role="status">{game.isArtist ? "Choisis le mot à dessiner" : (game.artistName || "Le joueur") + " choisit le mot"}</strong>
           {game.isArtist && game.wordChoices && <div className="draw-game-choices"
@@ -469,20 +493,13 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
           <span className="draw-game-role" role="status">{game.phase === "reveal" ? "Mot de la manche"
             : game.isArtist ? "À toi de dessiner"
             : game.solved ? "Tu as trouvé !"
+            : !game.isPlayer ? (game.artistName || "Le joueur") + " dessine · spectateur"
             : (game.artistName || "Le joueur") + " dessine · réponds dans le chat"}</span>
         </>}
-        {game.round > 0 && !finished && <div className="draw-game-standings" data-deposit-control>
-          <b>Classement</b>
-          <ol aria-label="Classement en direct" tabIndex={scores.length > 2 ? 0 : undefined}>
-            {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
-              <span className="draw-game-rank" aria-hidden="true">{index + 1}.</span>
-              <span className="draw-game-player" title={name}>{name}</span>
-              <strong>{points} pts</strong>
-            </li>)}
-          </ol>
-        </div>}
+        {game.phase === "waiting" && !lobby && <span className="draw-game-role" role="status">En attente de deux joueurs inscrits</span>}
+        {!lobby && !finished && !game.isPlayer && <button type="button" className="button primary draw-game-join" data-deposit-control
+          disabled={controller.busy} onClick={() => void controller.join()}>Rejoindre</button>}
       </header>
-      {game.phase === "waiting" && <p className="draw-game-waiting" role="status">En attente d’un deuxième joueur</p>}
       {finished && <div className="draw-game-results" data-deposit-control>
         <div className="draw-game-result-heading"><Trophy size={22} aria-hidden="true"/>
           <strong>{leaders.length > 1 ? "À égalité" : leaders[0]?.name ? leaders[0].name + " remporte la partie" : "Partie terminée"}</strong></div>
@@ -490,8 +507,8 @@ export function RoomDrawingGame({ game: controller, stageRef }: {
           {scores.map(({ name, points, isYou }, index) => <li key={name + "/" + index} data-you={isYou || undefined}>
             <span>{name}{isYou ? " · toi" : ""}</span><b>{points} pts</b></li>)}
         </ol>
-        <button type="button" className="button primary"
-          disabled={controller.busy} onClick={() => void controller.replay()}><RotateCcw size={16}/> Rejouer</button>
+        {game.isPlayer && <button type="button" className="button primary"
+          disabled={controller.busy} onClick={() => void controller.replay()}><RotateCcw size={16}/> Rejouer</button>}
       </div>}
     </div>
   </section>;

@@ -1,0 +1,25 @@
+.projection-twitch {
+  position: fixed;
+  z-index: 2147483000;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(68px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+  font: 700 13px/1.35 system-ui, sans-serif;
+}
+.projection-twitch button, .projection-twitch-status {
+  padding: 8px 12px;
+  border: 1px solid #536449;
+  border-radius: 20px;
+  font: inherit;
+  box-shadow: 0 4px 14px #0007;
+}
+.projection-twitch button { background: #dafa86; color: #17200d; cursor: pointer; }
+.projection-twitch button:hover { background: #ebffb1; }
+.projection-twitch button:disabled { background: #233318; color: #dafa86; cursor: default; }
+.projection-twitch button:focus-visible { outline: 2px solid #dafa86; outline-offset: 3px; }
+.projection-twitch-status { background: #172118ee; color: #e8f4dc; }
+.projection-twitch-status[hidden] { display: none; }

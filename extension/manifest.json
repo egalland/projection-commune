@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "La commune",
-  "version": "1.6.2",
-  "description": "Ajoutez des vidéos à La commune et synchronisez vos lectures sur Prime Video et Netflix.",
+  "version": "1.7.0",
+  "description": "Ajoutez YouTube et les rediffusions Twitch à La commune, partagez la vitesse Twitch et synchronisez Prime Video et Netflix.",
   "permissions": ["storage", "activeTab", "alarms"],
   "host_permissions": ["https://projection-commune.emmanuel-galland117.chatgpt.site/*"],
   "background": { "service_worker": "worker.js", "type": "module" },
@@ -23,6 +23,18 @@
       "matches": ["https://*.primevideo.com/*", "https://*.netflix.com/*"],
       "js": ["prime.js"],
       "css": ["prime.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://twitch.tv/*", "https://www.twitch.tv/*", "https://m.twitch.tv/*"],
+      "js": ["twitch.js"],
+      "css": ["twitch.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://player.twitch.tv/*"],
+      "js": ["twitch-vod.js"],
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ]

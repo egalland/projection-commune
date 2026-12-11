@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
 import { availableRates, clipStream, fileRates, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
-  primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, twitchLink, videoId, videoLink,
+  primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, twitchLink, twitchVideoLimit, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot, type StreamingProvider } from "./projection";
 
 export class RequestError extends Error {
@@ -98,6 +98,7 @@ function parseState(raw: string): Salon {
   const state: Salon = JSON.parse(raw);
   state.playback.rate ??= 1;
   state.rates ??= [1];
+  if (state.current?.twitch?.kind === "video") state.rates = fileRates;
   state.preferredRate ??= 1;
   state.watchedYoutubeIds ??= [];
   // The legacy history also contains cued clips that never played.
@@ -205,7 +206,8 @@ async function getYoutubeTitle(id: string) {
 
 async function clipFor(input: unknown, name: string, action: unknown, titleInput: unknown): Promise<Clip> {
   const provider = streamingAction(action);
-  if (typeof input === "string" && action !== "playlist-add") {
+  const twitchExtension = action === "twitch-add";
+  if (typeof input === "string" && action !== "playlist-add" && !twitchExtension) {
     const parsers = { prime: primeVideoLink, netflix: netflixLink };
     for (const service of provider ? [provider] : ["prime", "netflix"] as const) {
       const link = parsers[service](input);
@@ -216,10 +218,12 @@ async function clipFor(input: unknown, name: string, action: unknown, titleInput
     }
   }
   if (provider) throw new RequestError(400, `Colle le lien d’un titre ${streamingLabels[provider]}.`);
-  const twitch = action === "add" && typeof input === "string" ? twitchLink(input) : null;
+  const twitch = (action === "add" || twitchExtension) && typeof input === "string" ? twitchLink(input) : null;
+  if (twitchExtension && twitch?.twitch.kind !== "video") throw new RequestError(400, "Ouvre une rediffusion Twitch pour l’ajouter.");
   if (twitch) return {
     ...twitch, key: crypto.randomUUID(), by: name, votes: [],
-    title: twitch.twitch.kind === "live" ? `Twitch · ${twitch.id}` : `Rediffusion Twitch · ${twitch.id}`,
+    title: twitchExtension && label(titleInput, 160)
+      || (twitch.twitch.kind === "live" ? `Twitch · ${twitch.id}` : `Rediffusion Twitch · ${twitch.id}`),
   };
   const video = typeof input === "string" ? videoLink(input) : null;
   if (!video) throw new RequestError(400, "Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
@@ -237,8 +241,9 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
     state.history = [previous, ...state.history.filter((entry) => entry.key !== previous.key)].slice(0, 24);
   }
   state.current = clip;
-  state.rates = clip?.file || clip?.direct ? fileRates : [1];
-  const rate = state.rates.includes(state.preferredRate) ? state.preferredRate : 1;
+  const twitchVod = clip?.twitch?.kind === "video";
+  state.rates = clip?.file || clip?.direct || twitchVod ? fileRates : [1];
+  const rate = !twitchVod && state.rates.includes(state.preferredRate) ? state.preferredRate : 1;
   state.playback = { position: clip?.start || 0, playing: Boolean(clip && !clipStream(clip) && playing), changed: now, rate };
 }
 
@@ -248,6 +253,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const provider = streamingAction(input.action);
   const stream = clipStream(state.current);
   const twitchLive = state.current?.twitch?.kind === "live";
+  const twitchVod = state.current?.twitch?.kind === "video" ? state.current.twitch : null;
+  const positionLimit = twitchVod ? twitchVod.duration ?? twitchVideoLimit : stream?.duration ?? 43200;
   const canControl = canControlPlayback(state, host);
   const requiresControl = ["playback", "prime-playback", "netflix-playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
@@ -257,6 +264,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const index = state.queue.findIndex((entry) => entry.key === key);
   const playlistIndex = state.playlist.findIndex((entry) => entry.key === key);
   const containsVideo = (id: string) => state.playlist.some((entry) => youtubeClip(entry) && entry.id === id);
+  const containsTwitch = (video: Clip) => state.playlist.some((entry) => entry.twitch?.kind === video.twitch?.kind && entry.id === video.id);
   function rememberClips(clips: Clip[]) {
     if (state.playlist.length + clips.length > playlistLimit) throw new RequestError(409, "La playlist est pleine.");
     state.playlist.push(...clips);
@@ -274,7 +282,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       break;
     }
     case "playlist-add":
-      if (!clip || containsVideo(clip.id)) return false;
+    case "twitch-add":
+      if (!clip || (clip.twitch ? containsTwitch(clip) : containsVideo(clip.id))) return false;
       if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
       clip.source = "extension";
       rememberClips([clip]);
@@ -285,8 +294,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     case "netflix-add":
     case "add": {
       if (!clip || (youtubeClip(clip) && containsVideo(clip.id))) return false;
-      const twitchKind = clip.twitch?.kind;
-      if (twitchKind && state.playlist.some((entry) => entry.twitch?.kind === twitchKind && entry.id === clip.id)) return false;
+      if (clip.twitch && containsTwitch(clip)) return false;
       if (clip.file && [state.current, ...state.playlist, ...state.history].some((entry) => entry?.key === clip.key)) return false;
       const addedStream = clipStream(clip);
       const activate = Boolean(provider && input.activate === true && canControl);
@@ -385,6 +393,15 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       updateClip(state, current.key, { [provider]: { url: stream.url, duration }, title });
       return true;
     }
+    case "twitch-info": {
+      const current = state.current;
+      if (!current || !twitchVod || current.key !== input.key || typeof input.duration !== "number"
+        || !Number.isFinite(input.duration) || input.duration <= 0 || input.duration > twitchVideoLimit) return false;
+      const duration = Math.round(input.duration * 1000) / 1000;
+      if (duration === twitchVod.duration) return false;
+      updateClip(state, current.key, { twitch: { ...twitchVod, duration } });
+      return true;
+    }
     case "rate": {
       if (!state.current || state.current.key !== input.key || typeof input.rate !== "number" || !state.rates.includes(input.rate)) return false;
       if (typeof input.base === "number" && state.playback.changed !== input.base) return false;
@@ -405,7 +422,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
         rate: state.playback.rate,
         changed: now,
         position: twitchLive ? 0 : typeof input.position === "number" && Number.isFinite(input.position)
-          ? Math.min(stream?.duration ?? 43200, Math.max(0, input.position))
+          ? Math.min(positionLimit, Math.max(0, input.position))
           : positionAt(state.playback, now),
         playing: typeof input.playing === "boolean" ? input.playing : state.playback.playing,
       };
@@ -419,7 +436,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (!next) {
         if (!ending) return false;
         const duration = twitchLive ? 0 : typeof input.duration === "number" && Number.isFinite(input.duration)
-          ? Math.min(43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
+          ? Math.min(twitchVod ? positionLimit : 43200, Math.max(0, input.duration)) : positionAt(state.playback, now);
         state.playback = { ...state.playback, changed: now, position: duration, playing: false };
         return true;
       }
@@ -513,7 +530,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
   const own = await db.select({ name: members.name, seenAt: members.seenAt }).from(members)
     .where(and(eq(members.code, code), eq(members.token, token))).get();
   const provider = streamingAction(input.action);
-  if (!own || provider && own.seenAt <= 0) throw new RequestError(403, "Rejoins le salon pour continuer.");
+  if (!own || (provider || input.action === "twitch-add") && own.seenAt <= 0) throw new RequestError(403, "Rejoins le salon pour continuer.");
   if (input.action === "leave" || input.action === "presence") {
     const now = Date.now();
     const update = db.update(members)
@@ -533,7 +550,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
-  const clip = input.action === "add" || input.action === "playlist-add" || provider && input.action === `${provider}-add`
+  const clip = input.action === "add" || input.action === "playlist-add" || input.action === "twitch-add" || provider && input.action === `${provider}-add`
     ? await clipFor(input.url, own.name, input.action, input.title)
     : input.action === "add-file" && file && !Array.isArray(file) ? { ...file, by: own.name } : undefined;
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
@@ -558,7 +575,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const now = Date.now();
     const write = await db.update(rooms).set({
       version, state: JSON.stringify(state), updatedAt: now,
-      ...(!["video-info", "prime-info", "netflix-info", "playlist-titles"].includes(String(input.action))
+      ...(!["video-info", "prime-info", "netflix-info", "twitch-info", "playlist-titles"].includes(String(input.action))
         ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
     })
       .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();

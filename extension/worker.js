@@ -41,6 +41,16 @@ function videoFromUrl(value) {
   } catch { return null; }
 }
 
+function twitchVod(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.port || url.username || url.password ||
+      !["twitch.tv", "www.twitch.tv", "m.twitch.tv"].includes(url.hostname)) return;
+    const match = /^\/videos\/([1-9]\d{0,19})\/?$/i.exec(url.pathname);
+    if (match) return { id: match[1], url: url.href };
+  } catch { /* Unsupported URL. */ }
+}
+
 class RoomRequestError extends Error {
   constructor(status, message) {
     super(message);
@@ -99,6 +109,13 @@ function streamView(snapshot, provider) {
   };
 }
 
+function twitchView(snapshot) {
+  return {
+    code: snapshot.code,
+    ids: snapshot.state.playlist.filter((clip) => clip.twitch?.kind === "video").map((clip) => clip.id),
+  };
+}
+
 async function addToPlaylist(connection, id) {
   if (!videoPattern.test(id ?? "")) throw new Error("Ouvre une vidéo YouTube pour l’ajouter.");
   const room = await withRoom(connection, { action: "playlist-add", url: id });
@@ -112,7 +129,9 @@ async function handleMessage(message, sender) {
   const fromYoutube = youtubeOrigins.includes(sender.origin) ||
     (typeof sender.url === "string" && youtubeOrigins.some((origin) => sender.url.startsWith(origin + "/")));
   const fromStream = provider && streamProvider(sender.url) === provider && (sender.frameId === 0 || sender.frameId === undefined);
-  if (!fromPopup && !(fromYoutube && ["status", "set-video"].includes(action)) && !fromStream) {
+  const senderVod = ["twitch-status", "twitch-add"].includes(action) && (sender.frameId === 0 || sender.frameId === undefined)
+    ? twitchVod(sender.url) : undefined;
+  if (!fromPopup && !(fromYoutube && ["status", "set-video"].includes(action)) && !fromStream && !senderVod) {
     throw new Error("Commande de l’extension invalide.");
   }
   if (fromPopup && action === "check-update") return refreshUpdate();
@@ -132,6 +151,7 @@ async function handleMessage(message, sender) {
     return playlistView(room, next);
   }
   if (action === "status") return connection ? playlistView(await withRoom(connection), connection) : null;
+  if (action === "twitch-status") return connection ? twitchView(await withRoom(connection)) : null;
   if (streamAction === "status") {
     if (!connection) return null;
     let snapshot = await withRoom(connection);
@@ -143,6 +163,11 @@ async function handleMessage(message, sender) {
     return streamView(snapshot, provider);
   }
   if (!connection) throw new Error("Ouvre l’extension et associe-la à un salon.");
+  if (action === "twitch-add" && senderVod) {
+    if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
+    if (message.id !== senderVod.id) throw new Error("La rediffusion affichée a changé. Réessaie.");
+    return twitchView(await withRoom(connection, { action, url: senderVod.url, title: message.title }));
+  }
   if (provider) {
     if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
     if (streamAction === "add") {
@@ -167,8 +192,14 @@ async function handleMessage(message, sender) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const youtube = videoFromUrl(tab?.url);
     if (youtube) return addToPlaylist(connection, youtube);
+    const vod = twitchVod(tab?.url);
+    if (vod) {
+      const page = await chrome.tabs.sendMessage(tab.id, { action: "twitch-page" }).catch(() => null);
+      const room = await withRoom(connection, { action: "twitch-add", url: vod.url, title: page?.id === vod.id ? page.title : undefined });
+      return playlistView(room, connection);
+    }
     const activeProvider = streamProvider(tab?.url);
-    if (!activeProvider) throw new Error("Ouvre une vidéo YouTube, Prime Video ou Netflix.");
+    if (!activeProvider) throw new Error("Ouvre une vidéo YouTube, Prime Video ou Netflix, ou une rediffusion Twitch.");
     const page = await chrome.tabs.sendMessage(tab.id, { action: `${activeProvider}-page` }).catch(() => null);
     const room = await withRoom(connection, { action: `${activeProvider}-add`, url: page?.url || tab.url, title: page?.title || tab.title });
     return playlistView(room, connection);

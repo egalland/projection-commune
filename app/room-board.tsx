@@ -34,13 +34,17 @@ type Gesture = { pointer: number; generation: number } & (
   { ink: BoardInk; group: string } |
   { origin: BoardPoint; originAngle: number; original: Transformable; image: Transformable; action: ImageAction; changed?: boolean }
 );
-type LiveWrite = { id: string; action: string; data: Record<string, unknown>; generation: number; final: boolean };
+type LiveWrite = {
+  id: string; action: string; data: Record<string, unknown>; generation: number; final: boolean;
+  options?: MediaPatch; notBefore?: number;
+};
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
 const normalAngle = (angle: number) => ((Math.round(angle) % 360 + 540) % 360) - 180;
 const mediaAspect = (width: number, height: number) => Math.min(boardScale, Math.max(1 / boardScale, width / height));
 const isTiltAxis = (action: ImageAction): action is TiltAxis => action === "tiltX" || action === "tiltY";
-const tiltWriteKey = (id: string) => `${id}:tilt`;
+const optionWriteKey = (id: string) => `${id}:options`;
+const lifetimeWriteKey = (id: string) => `${id}:lifetime`;
 
 function tiltMedia<T extends Transformable>(media: T, axis: TiltAxis, degrees: number): T {
   const previous = media[axis] ?? 0;
@@ -145,6 +149,16 @@ function replaceMediaPatch(patches: Map<string, MediaPatch>, id: string, patch?:
   return updated;
 }
 
+function acknowledgeMediaPatch(patches: Map<string, MediaPatch>, id: string, sent: MediaPatch) {
+  const patch = patches.get(id);
+  if (!patch) return patches;
+  const remaining = { ...patch };
+  for (const key of Object.keys(sent) as (keyof MediaPatch)[]) {
+    if (patch[key] === sent[key]) delete remaining[key];
+  }
+  return replaceMediaPatch(patches, id, remaining);
+}
+
 function imageLifetime(text: string) {
   const seconds = Number(text);
   if (!text) return undefined;
@@ -160,37 +174,47 @@ function readWatchedVideoKey(key: string) {
   return { id, playbackEpoch: Number(epoch ?? 0) };
 }
 
-function BoardMediaOptionFields({ value, onChange, disabled, video }: {
-  value: MediaOptions; onChange<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]): void; disabled?: boolean; video: boolean;
+function BoardMediaOptionFields({ value, onChange, video }: {
+  value: MediaOptions; onChange<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]): void; video: boolean;
 }) {
   const opacity = Math.round(value.opacity * 100);
   const opacityLabel = video ? "Opacité de la vidéo" : "Opacité de l’image";
+  const [textEdit, setTextEdit] = useState<{ key: "caption" | "lifetime"; value: string }>();
+  const lifetime = textEdit?.key === "lifetime" ? textEdit.value : value.lifetime;
+  function changeText(key: "caption" | "lifetime", text: string) {
+    setTextEdit({ key, value: text });
+    onChange(key, text);
+  }
   return <>
     {video ? <div className="room-board-private-options">
-      <label><input type="checkbox" checked={value.muted} disabled={disabled}
+      <label><input type="checkbox" checked={value.muted}
         onChange={(event) => onChange("muted", event.currentTarget.checked)}/> Sans son pour tout le salon</label>
-      <label><input type="checkbox" checked={value.loop} disabled={disabled}
+      <label><input type="checkbox" checked={value.loop}
         onChange={(event) => onChange("loop", event.currentTarget.checked)}/> Lire en boucle</label>
-    </div> : <label className="room-board-private-timer">Durée d’affichage en secondes
-      <input type="number" min="1" max={boardImageLifetimeMaxSeconds} step="1" placeholder="Illimitée" value={value.lifetime}
-        aria-invalid={imageLifetime(value.lifetime) === null || undefined} disabled={disabled}
-        onChange={(event) => onChange("lifetime", event.currentTarget.value)}/>
-    </label>}
+    </div> : <>
+      <label className="room-board-private-timer">Durée d’affichage en secondes
+        <input type="number" min="1" max={boardImageLifetimeMaxSeconds} step="1" placeholder="Illimitée" value={lifetime}
+          aria-invalid={imageLifetime(lifetime) === null || undefined}
+          onChange={(event) => changeText("lifetime", event.currentTarget.value)} onBlur={() => setTextEdit(undefined)}/>
+      </label>
+      {imageLifetime(lifetime) === null && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
+    </>}
     <div className="room-board-media-tilt">
       <label><span>{opacityLabel}</span>
         <input type="range" min="0" max="100" step="1" aria-label={opacityLabel}
-          aria-valuetext={`${opacity} %`} value={opacity} disabled={disabled}
+          aria-valuetext={`${opacity} %`} value={opacity}
           onChange={(event) => onChange("opacity", event.currentTarget.valueAsNumber / 100)}/>
         <output aria-hidden="true">{opacity}%</output>
       </label>
       {([['tiltX', 'Inclinaison horizontale'], ['tiltY', 'Inclinaison verticale']] as const).map(([axis, label]) =>
         <label key={axis}><span>{label}</span><input type="range" min="-180" max="180" step="1" aria-label={label}
-          aria-valuetext={`${value[axis]} °`} value={value[axis]} disabled={disabled}
+          aria-valuetext={`${value[axis]} °`} value={value[axis]}
           onChange={(event) => onChange(axis, Number(event.currentTarget.value))}/><output aria-hidden="true">{value[axis]}°</output></label>)}
     </div>
     <label className="room-board-private-caption">{video ? "Texte sous la vidéo" : "Texte sous l’image"}
-      <textarea maxLength={boardVideoCaptionMaxLength} rows={2} placeholder="Facultatif" value={value.caption} disabled={disabled}
-        onChange={(event) => onChange("caption", event.currentTarget.value)}/>
+      <textarea maxLength={boardVideoCaptionMaxLength} rows={2} placeholder="Facultatif"
+        value={textEdit?.key === "caption" ? textEdit.value : value.caption}
+        onChange={(event) => changeText("caption", event.currentTarget.value)} onBlur={() => setTextEdit(undefined)}/>
     </label>
   </>;
 }
@@ -375,7 +399,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const settingsVideo = useRef<HTMLDivElement>(null);
   const settingsControls = useRef<HTMLDivElement>(null);
   const focusVideoSettings = useRef(false);
-  const savingVideoOptions = useRef(false);
   const quickSend = useRef<BoardQuickVideo["sendAt"]>(null);
   const quickImageSend = useRef<BoardQuickImage["sendAt"]>(null);
   const dropDepth = useRef(0);
@@ -429,8 +452,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const [dismissedDraftId, setDismissedDraftId] = useState("");
   const [settingsId, setSettingsId] = useState("");
   const [pendingMediaOptions, setPendingMediaOptions] = useState(() => new Map<string, MediaPatch>());
-  const [optionsBusy, setOptionsBusy] = useState(false);
-  const [optionsApplied, setOptionsApplied] = useState(false);
   const keptVideo = useKeptMedia(code, videoStorage);
   const keptImage = useKeptMedia(code, imageStorage);
   const [videoAudio, setVideoAudio] = useBoardVideoAudio();
@@ -584,58 +605,53 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   }
 
   function openMediaSettings(id: string, keyboard = false) {
-    if (!mediaOptionsAvailable || savingVideoOptions.current) return;
+    if (!mediaOptionsAvailable) return;
     setSelected(id);
     if (settingsId === id) {
       if (keyboard) settingsControls.current?.querySelector("input")?.focus({ preventScroll: true });
       return;
     }
     focusVideoSettings.current = keyboard;
-    setOptionsApplied(false);
     setSettingsId(id);
   }
 
   function changeMediaOption<K extends keyof MediaOptions>(key: K, value: MediaOptions[K]) {
     if (!editedMedia) return;
-    const baseline = mediaOptions(editedMedia);
-    setOptionsApplied(false);
-    setPendingMediaOptions((current) => {
-      const patch = { ...current.get(editedMedia.id) };
-      if (value === baseline[key]) delete patch[key];
-      else patch[key] = value;
-      return replaceMediaPatch(current, editedMedia.id, patch);
-    });
-  }
-
-  async function applyMediaOptions() {
-    if (!editedMedia || !mediaPatch || savingVideoOptions.current) return;
-    const baseline = mediaOptions(editedMedia);
-    const patch: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(mediaPatch) as [keyof MediaOptions, MediaOptions[keyof MediaOptions]][]) {
-      if (field === "lifetime") {
-        const lifetime = imageLifetime(String(value));
-        if (lifetime === null) return;
-        if (lifetime !== imageLifetime(baseline.lifetime)) patch.lifetime = lifetime ?? null;
-      } else {
-        const changed = field === "caption" ? String(value).trim() : value;
-        if (changed !== baseline[field]) patch[field] = changed;
-      }
-    }
-    const { id } = editedMedia;
-    if (!Object.keys(patch).length) {
-      setPendingMediaOptions((current) => replaceMediaPatch(current, id));
+    const { id, kind } = editedMedia;
+    const generation = clock.current.generation;
+    const delayed = key === "lifetime";
+    const writeKey = delayed ? lifetimeWriteKey(id) : optionWriteKey(id);
+    const lifetime = delayed ? imageLifetime(String(value)) : undefined;
+    if (lifetime === null) {
+      writes.current.delete(writeKey);
+      setPendingMediaOptions((current) => {
+        const patch = current.get(id);
+        if (patch?.lifetime === undefined) return current;
+        const next = { ...patch };
+        delete next.lifetime;
+        return replaceMediaPatch(current, id, next);
+      });
+      flushLive();
       return;
     }
-    savingVideoOptions.current = true;
-    setOptionsBusy(true);
-    const saved = await save(id, editedMedia.kind === "image" ? "image-options" : "video-options", patch);
-    savingVideoOptions.current = false;
-    if (stopped.current) return;
-    setOptionsBusy(false);
-    if (saved) {
-      setPendingMediaOptions((current) => replaceMediaPatch(current, id));
-      setOptionsApplied(true);
-    }
+    let next: MediaOptions[keyof MediaOptions] | null = value;
+    let baseline: MediaOptions[keyof MediaOptions] | null = mediaOptions(editedMedia)[key];
+    if (delayed) {
+      next = lifetime ?? null;
+      baseline = editedMedia.kind === "image" ? editedMedia.lifetime ?? null : null;
+    } else if (key === "caption") next = String(value).trim();
+    if (next === baseline && pendingMediaOptions.get(id)?.[key] === undefined) return;
+    setPendingMediaOptions((current) => {
+      const patch = { ...current.get(id), [key]: value };
+      return replaceMediaPatch(current, id, patch);
+    });
+    const queued = writes.current.get(writeKey);
+    writes.current.set(writeKey, {
+      id, action: kind === "image" ? "image-options" : "video-options", generation, final: queued?.final ?? false,
+      options: { ...queued?.options, [key]: value }, data: { ...queued?.data, [key]: next },
+      notBefore: delayed ? performance.now() + 450 : undefined,
+    });
+    flushLive();
   }
 
   function discardMediaDraft() {
@@ -667,7 +683,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       setSelected("");
       setConfirmClear(false);
       setSettingsId("");
-      setPendingMediaOptions((current) => replaceMediaPatch(current, settingsId));
     }
     document.addEventListener("pointerdown", deselect, true);
     document.addEventListener("keydown", escape);
@@ -675,7 +690,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       document.removeEventListener("pointerdown", deselect, true);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, settingsId, showMediaSettings]);
+  }, [open, showMediaSettings]);
 
   useEffect(() => {
     if (!mediaSettingsId && !previewSettingsId) return;
@@ -888,15 +903,20 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   }
 
   function flushLive() {
-    if (stopped.current || sendingLive.current || liveTimer.current !== null) return;
+    if (stopped.current || sendingLive.current) return;
+    if (liveTimer.current !== null) window.clearTimeout(liveTimer.current);
+    liveTimer.current = null;
     if (!writes.current.size) {
       liveIdle.current?.();
       liveIdle.current = null;
       return;
     }
+    const now = performance.now();
+    const earliest = Math.min(...Array.from(writes.current.values(), (write) => write.notBefore ?? now));
     liveTimer.current = window.setTimeout(() => {
       liveTimer.current = null;
-      const entry = writes.current.entries().next().value;
+      const currentTime = performance.now();
+      const entry = Array.from(writes.current.entries()).find(([, write]) => !write.notBefore || write.notBefore <= currentTime);
       if (!entry || stopped.current) {
         flushLive();
         return;
@@ -906,21 +926,29 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       sendingLive.current = true;
       lastSent.current = performance.now();
       void save(next.id, next.action, next.data, next.generation).finally(() => {
-        if (next.final && !writes.current.has(next.id) && !writes.current.has(tiltWriteKey(next.id))) {
+        const options = next.options;
+        if (options && !stopped.current && next.generation === clock.current.generation) {
+          setPendingMediaOptions((current) => acknowledgeMediaPatch(current, next.id, options));
+        }
+        const active = gesture.current;
+        const activeId = active && ("ink" in active ? active.ink.id : active.image.id);
+        if (next.final && activeId !== next.id && !writes.current.has(next.id) && !writes.current.get(optionWriteKey(next.id))?.final) {
           setDraft((current) => current?.id === next.id ? null : current);
         }
         sendingLive.current = false;
         flushLive();
       });
-    }, Math.max(0, 90 - (performance.now() - lastSent.current)));
+    }, Math.max(0, earliest - now, 90 - (now - lastSent.current)));
   }
 
   function queueTilt(image: Visual, axis: TiltAxis, final: boolean, generation = clock.current.generation) {
     const action = image.kind === "image" ? "image-options" : "video-options";
-    const key = tiltWriteKey(image.id);
+    const key = optionWriteKey(image.id);
     const pending = writes.current.get(key);
     const data = { ...pending?.data, [axis]: image[axis] ?? 0 };
-    writes.current.set(key, { id: image.id, action, generation, data, final });
+    const options = { ...pending?.options };
+    delete options[axis];
+    writes.current.set(key, { id: image.id, action, generation, data, final, options });
     flushLive();
   }
 
@@ -1026,7 +1054,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
 
   function startImage(event: PointerEvent, image: Transformable, action: ImageAction) {
     if (tool === "draw" || tool === "erase" || confirmClear || clearing || gesture.current || undoBusy.current || event.button !== 0 || !layer.current) return;
-    if (isTiltAxis(action) && savingVideoOptions.current) return;
     event.preventDefault();
     event.stopPropagation();
     setMode("image");
@@ -1352,7 +1379,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
     setSelected(image.id);
     const [dx, dy] = delta;
     if (isTiltAxis(action)) {
-      if (savingVideoOptions.current) return;
       const original = tiltOrigin(image, action);
       const updated = tiltMedia(original, action, (dx || dy) * 5);
       if (updated === original) return;
@@ -1403,7 +1429,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
   const displayedMediaOptions = editedMedia && editedFrame ? { ...mediaOptions(editedMedia),
     tiltX: editedFrame.tiltX ?? 0, tiltY: editedFrame.tiltY ?? 0, ...mediaPatch } : undefined;
   const draftLifetimeInvalid = mediaDraft?.kind === "image-draft" && imageLifetime(mediaDraft.lifetimeText) === null;
-  const optionsLifetimeInvalid = editedMedia?.kind === "image" && displayedMediaOptions && imageLifetime(displayedMediaOptions.lifetime) === null;
 
   return <>
     <div ref={layer} className="room-board" data-tool={tool} data-drop-active={dropActive || undefined} data-deposit-control hidden={!shown}
@@ -1422,9 +1447,11 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         const editing = canTransform && (image.id === selected || settingsAttached);
         const description = video ? "la vidéo" : "l’image";
         const settingsLabel = "Modifier les réglages de " + description;
-        const tiltX = (settingsAttached ? displayedMediaOptions?.tiltX : undefined) ?? visibleImage.tiltX ?? 0;
-        const tiltY = (settingsAttached ? displayedMediaOptions?.tiltY : undefined) ?? visibleImage.tiltY ?? 0;
-        const opacity = pendingMediaOptions.get(image.id)?.opacity ?? visibleImage.opacity;
+        const pending = pendingMediaOptions.get(image.id);
+        const tiltX = pending?.tiltX ?? visibleImage.tiltX ?? 0;
+        const tiltY = pending?.tiltY ?? visibleImage.tiltY ?? 0;
+        const opacity = pending?.opacity ?? visibleImage.opacity;
+        const caption = (pending?.caption ?? image.caption)?.trim();
         return <div key={image.id} ref={privatePreview ? previewVideo : settingsAttached ? settingsVideo : undefined}
           className="room-board-image" data-board-image data-selected={editing || undefined}
           data-board-video-draft={image.kind === "video-draft" || undefined}
@@ -1442,7 +1469,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
                 onAspect={image.aspect ? undefined : (aspect) => setLegacyVideoAspects((previous) => ({ ...previous, [image.id]: aspect }))}/>
                 : <BoardRaster endpoint={endpoint} asset={image.mime === "image/gif" ? boardMediaPath(code, image.id) : undefined}
                   id={image.id} getToken={getToken}/>}
-            {image.caption?.trim() && <BoardVideoCaption text={image.caption}/>}
+            {caption && <BoardVideoCaption text={caption}/>}
           </div>
           {(canTransform || canOpenSettings) && <button type="button" className="room-board-grab"
             data-open-video={!canTransform || undefined}
@@ -1495,7 +1522,6 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
           <button type="button" className="button secondary" onClick={discardMediaDraft}>Annuler la préparation</button>
           <button type="button" className="button primary" disabled={confirmClear || clearing || undoing || draftLifetimeInvalid} onClick={sendMediaDraft}>Envoyer</button>
         </div>
-        {draftLifetimeInvalid && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
         {draftKept.feedback && <span className={draftKept.issue ? "room-board-kept-notice" : undefined} role="status">{draftKept.feedback}</span>}
       </div>}
       {showMediaSettings && editedMedia && displayedMediaOptions && <div ref={settingsControls}
@@ -1505,18 +1531,11 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
         }}>
         <header className="room-board-video-settings-head">
           <strong>Réglages de {isVideo(editedMedia) ? "la vidéo" : "l’image"}</strong>
-          <button type="button" className="icon-btn" aria-label={`Fermer les réglages de ${isVideo(editedMedia) ? "la vidéo" : "l’image"}`} onClick={() => {
-            setSettingsId("");
-            setPendingMediaOptions((current) => replaceMediaPatch(current, editedMedia.id));
-          }}><X size={15}/></button>
+          <button type="button" className="icon-btn" aria-label={`Fermer les réglages de ${isVideo(editedMedia) ? "la vidéo" : "l’image"}`}
+            onClick={() => setSettingsId("")}><X size={15}/></button>
         </header>
-        <BoardMediaOptionFields video={isVideo(editedMedia)} value={displayedMediaOptions} onChange={changeMediaOption} disabled={optionsBusy}/>
-        <div className="room-board-actions">
-          <button type="button" className="button primary" disabled={optionsBusy || optionsLifetimeInvalid || !mediaPatch}
-            onClick={() => void applyMediaOptions()}>{optionsBusy ? "Application…" : "Appliquer"}</button>
-          {optionsApplied && <span role="status">Réglages appliqués</span>}
-        </div>
-        {optionsLifetimeInvalid && <span className="room-board-kept-notice" role="status">Entre un nombre entier de 1 à 100 000 secondes.</span>}
+        <BoardMediaOptionFields key={editedMedia.id} video={isVideo(editedMedia)} value={displayedMediaOptions} onChange={changeMediaOption}/>
+        <small>Modifications partagées en direct</small>
       </div>}
     {open && <section ref={toolbar} id="room-board-tools" className="room-board-menu" aria-label="Outils du calque" data-deposit-control>
       <header className="room-board-toolbar-head">
