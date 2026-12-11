@@ -63,8 +63,7 @@ function twitchSDK() {
   return sdkPromise;
 }
 
-function twitchTime(seconds: number) {
-  const total = Math.floor(Math.max(0, seconds));
+function twitchTime(total: number) {
   return `${Math.floor(total / 3600)}h${Math.floor(total % 3600 / 60)}m${total % 60}s`;
 }
 
@@ -235,9 +234,13 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
       } else if (now >= pending.until) pending = undefined;
     }
 
+    function rememberSeek(position: number, now: number) {
+      sentSeeks = [...sentSeeks.filter((entry) => entry.until > now), { position, until: now + 4300 }].slice(-8);
+    }
+
     function seek(position: number, now: number) {
       if (!player) return;
-      sentSeeks = [...sentSeeks.filter((entry) => entry.until > now), { position, until: now + 4300 }].slice(-8);
+      rememberSeek(position, now);
       lastSeekAt = now;
       driftSince = 0;
       window.clearTimeout(seekTimer);
@@ -412,7 +415,9 @@ export const TwitchPlayer = forwardRef<PlayerHandle, Props>(function TwitchPlaye
 
     twitchSDK().then((Player) => {
       if (!active) return;
-      const source = vod ? { video: `v${clipId}`, time: twitchTime(wantedTime()) } : { channel: clipId };
+      const start = vod ? Math.floor(Math.max(0, wantedTime())) : 0;
+      const source = vod ? { video: `v${clipId}`, time: twitchTime(start) } : { channel: clipId };
+      if (vod) rememberSeek(start, Date.now());
       player = new Player(id, {
         ...source, width: "100%", height: "100%", parent: [location.hostname],
         autoplay: false, muted: Boolean(latest.current.sound?.muted),
