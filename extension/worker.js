@@ -87,19 +87,36 @@ async function withRoom(connection, body) {
   }
 }
 
-function playlistView(snapshot, connection) {
-  const { current, queue } = snapshot.state;
+function playlistView(snapshot, connection, popup = true) {
+  const { current, queue, playlistSettings } = snapshot.state;
   const playlist = snapshot.state.playlist ?? (current ? [current, ...queue] : queue);
-  return {
+  const room = {
     code: snapshot.code, version: snapshot.version, title: snapshot.state.title, name: connection.name,
     url: `${site}/?salon=${snapshot.code}`,
     canEdit: snapshot.canControl, currentKey: current?.key,
     watchedYoutubeIds: Array.isArray(snapshot.state.watchedYoutubeIds)
       ? snapshot.state.watchedYoutubeIds.filter((id) => typeof id === "string" && videoPattern.test(id)) : [],
-    entries: playlist.map(({ key, title, id, source, file, direct, prime, netflix, twitch }) => ({
-      key, title, id, youtube: !file && !direct && !prime && !netflix && !twitch,
+  };
+  // The checkmarks on YouTube indicate membership, including clips hidden by filters.
+  if (!popup) return {
+    ...room,
+    entries: playlist.map(({ id, file, direct, prime, netflix, twitch }) =>
+      ({ id, youtube: !file && !direct && !prime && !netflix && !twitch })),
+  };
+  const byKey = new Map(playlist.map((clip) => [clip.key, clip]));
+  const selection = Array.isArray(snapshot.playlistKeys)
+    ? snapshot.playlistKeys.map((key) => byKey.get(key)).filter(Boolean)
+    : playlist;
+  const options = (field) => [...new Set(playlist.map((clip) => clip[field]).filter(Boolean))];
+  return {
+    ...room,
+    playlistSettings, total: playlist.length, channels: options("channel"), authors: options("by"),
+    nextKey: snapshot.nextPlaylistKey,
+    outsideSelection: current && !selection.some((clip) => clip.key === current.key) ? current.title : "",
+    entries: selection.map(({ key, title, id, source, file, direct, prime, netflix, twitch, channel, by, played }) => ({
+      key, title, id, channel, by, played, youtube: !file && !direct && !prime && !netflix && !twitch,
       provider: twitch ? "twitch" : netflix ? "netflix" : prime ? "prime" : undefined,
-      source: source ?? (file || direct || prime || netflix || twitch ? "salon" : undefined),
+      source: source ?? "salon",
     })),
   };
 }
@@ -121,10 +138,12 @@ function twitchView(snapshot) {
   };
 }
 
-async function addToPlaylist(connection, id) {
+async function addToPlaylist(connection, id, metadata, popup) {
   if (!videoPattern.test(id ?? "")) throw new Error("Ouvre une vidéo YouTube pour l’ajouter.");
-  const room = await withRoom(connection, { action: "playlist-add", url: id });
-  return playlistView(room, connection);
+  const room = await withRoom(connection, {
+    action: "playlist-add", url: id, title: metadata?.title, channel: metadata?.channel,
+  });
+  return playlistView(room, connection, popup);
 }
 
 async function handleMessage(message, sender) {
@@ -155,7 +174,7 @@ async function handleMessage(message, sender) {
     }
     return playlistView(room, next);
   }
-  if (action === "status") return connection ? playlistView(await withRoom(connection), connection) : null;
+  if (action === "status") return connection ? playlistView(await withRoom(connection), connection, fromPopup) : null;
   if (action === "twitch-status") return connection ? twitchView(await withRoom(connection)) : null;
   if (streamAction === "status") {
     if (!connection) return null;
@@ -173,7 +192,7 @@ async function handleMessage(message, sender) {
     // The sender's document URL can still describe Twitch's original SPA route.
     const vod = twitchVod(message.url);
     if (!vod || message.id !== vod.id) throw new Error("Ouvre la rediffusion Twitch pour l’ajouter.");
-    return twitchView(await withRoom(connection, { action, url: vod.url, title: message.title }));
+    return twitchView(await withRoom(connection, { action, url: vod.url, title: message.title, channel: message.channel }));
   }
   if (provider) {
     if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
@@ -192,23 +211,32 @@ async function handleMessage(message, sender) {
   }
   if (action === "set-video" && videoPattern.test(message.video ?? "") && typeof message.present === "boolean") {
     if (message.code && message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
-    return message.present ? addToPlaylist(connection, message.video)
-      : playlistView(await withRoom(connection, { action: "playlist-remove", video: message.video }), connection);
+    return message.present ? addToPlaylist(connection, message.video, message, false)
+      : playlistView(await withRoom(connection, { action: "playlist-remove", video: message.video }), connection, false);
   }
   if (action === "add-current") {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const youtube = videoFromUrl(tab?.url);
-    if (youtube) return addToPlaylist(connection, youtube);
+    if (youtube) {
+      const page = tab.id === undefined ? null : await chrome.tabs.sendMessage(tab.id, { action: "youtube-page" }).catch(() => null);
+      return addToPlaylist(connection, youtube, page?.id === youtube ? page : null, true);
+    }
     const activeProvider = streamProvider(tab?.url);
     if (!activeProvider) {
       const page = tab?.id === undefined ? null : await chrome.tabs.sendMessage(tab.id, { action: "twitch-page" }).catch(() => null);
       const vod = twitchVod(tab?.url ?? page?.url);
       if (!vod) throw new Error("Ouvre une vidéo YouTube, Prime Video ou Netflix, ou une rediffusion Twitch.");
-      const room = await withRoom(connection, { action: "twitch-add", url: vod.url, title: page?.id === vod.id ? page.title : undefined });
+      const room = await withRoom(connection, { action: "twitch-add", url: vod.url,
+        title: page?.id === vod.id ? page.title : undefined, channel: page?.id === vod.id ? page.channel : undefined });
       return playlistView(room, connection);
     }
     const page = await chrome.tabs.sendMessage(tab.id, { action: `${activeProvider}-page` }).catch(() => null);
     const room = await withRoom(connection, { action: `${activeProvider}-add`, url: page?.url || tab.url, title: page?.title || tab.title });
+    return playlistView(room, connection);
+  }
+  if (fromPopup && action === "playlist-settings") {
+    if (message.code !== connection.code) throw new Error("Le salon associé a changé. Réessaie.");
+    const room = await withRoom(connection, { action, settings: message.settings, baseSettings: message.baseSettings });
     return playlistView(room, connection);
   }
   if ((action === "remove" || action === "reorder") && clipPattern.test(message.key ?? "")) {
@@ -222,7 +250,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   void handleMessage(message, sender).then(
     (room) => respond({ ok: true, room }),
-    (error) => respond({ ok: false, error: error.message || "Impossible de joindre La commune." }),
+    (error) => respond({ ok: false, status: error.status, error: error.message || "Impossible de joindre La commune." }),
   );
   return true;
 });

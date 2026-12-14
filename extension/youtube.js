@@ -98,6 +98,34 @@
     toastTimer = setTimeout(() => toast.remove(), 4800);
   }
 
+  // These labels are fallbacks when YouTube's oEmbed response is incomplete.
+  function videoLabels(video, control) {
+    let title, channel;
+    if (control === button && video === videoFromUrl(location.href)) {
+      const watch = document.querySelector("ytd-watch-flexy:not([hidden])");
+      if (watch?.getAttribute("video-id") && watch.getAttribute("video-id") !== video) return {};
+      title = watch?.querySelector("ytd-watch-metadata h1");
+      channel = watch?.querySelector("ytd-watch-metadata #owner #channel-name a");
+    } else {
+      const card = control.closest(cardSelector)
+        ?? (activeTile && tileVideo(activeTile) === video ? activeTile.host : null);
+      title = card?.querySelector(titleLinks);
+      if (!title || videoFromUrl(title.href) !== video) return {};
+      channel = [...card.querySelectorAll('#channel-name a, a[href^="/@"], a[href^="/channel/"]')]
+        .find((link) => link.textContent?.trim());
+    }
+    return {
+      title: title?.textContent?.trim().slice(0, 160),
+      channel: channel?.textContent?.trim().slice(0, 120),
+    };
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.action !== "youtube-page" || sender.id !== chrome.runtime.id) return;
+    const id = videoFromUrl(location.href);
+    reply(id ? { id, ...videoLabels(id, button) } : null);
+  });
+
   function installAddButton(control, resolveVideo) {
     control.type = "button";
     renderButton(control, resolveVideo());
@@ -115,7 +143,9 @@
         control.animate([{ scale: "1" }, { scale: ".87" }, { scale: "1.14" }, { scale: "1" }], { duration: 280, easing: "ease-out" });
       }
       try {
-        const reply = await chrome.runtime.sendMessage({ action: "set-video", video, present, code: room?.code });
+        const reply = await chrome.runtime.sendMessage({
+          action: "set-video", video, present, code: room?.code, ...(present ? videoLabels(video, control) : {}),
+        });
         if (!reply?.ok) throw new Error(reply?.error || "Impossible de joindre La commune.");
         if (epoch === roomEpoch) {
           acceptPlaylist(reply.room);

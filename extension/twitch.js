@@ -34,6 +34,11 @@
     return clean.toLowerCase() === "twitch" ? "" : clean.slice(0, 160);
   }
 
+  function displayChannel() {
+    const name = document.querySelector('[data-a-target="channel-header-display-name"], [data-a-target="channel-name"] h1, .channel-info-content h1');
+    return name?.textContent?.trim().slice(0, 120);
+  }
+
   function draw() {
     const added = room?.ids.includes(id);
     add.disabled = busy || Boolean(added);
@@ -83,7 +88,9 @@
     notice = "";
     draw();
     try {
-      const answer = await chrome.runtime.sendMessage({ action: "twitch-add", id, code, url: location.href, title: displayTitle() });
+      const answer = await chrome.runtime.sendMessage({
+        action: "twitch-add", id, code, url: location.href, title: displayTitle(), channel: displayChannel(),
+      });
       if (version !== revision) return;
       if (answer?.ok) room = answer.room;
       else notice = answer?.error || "Impossible d’ajouter la rediffusion.";
@@ -101,7 +108,7 @@
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message?.action !== "twitch-page" || sender.id !== chrome.runtime.id) return;
     reviewPage();
-    reply(id ? { id, url: location.href, title: displayTitle() } : null);
+    reply(id ? { id, url: location.href, title: displayTitle(), channel: displayChannel() } : null);
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes["projection-room"]) return;

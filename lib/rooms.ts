@@ -2,7 +2,8 @@ import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
-import { availableRates, clipStream, fileRates, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
+import { defaultSettings, filterPlaylist, orderedPlaylist, platforms, playlistSorts, sameSettings, type PlaylistSettings } from "./playlist";
+import { availableRates, clipSources, clipStream, fileRates, needsYoutubeMetadata, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
   primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, twitchLink, twitchVideoLimit, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot, type StreamingProvider } from "./projection";
 
@@ -69,12 +70,49 @@ function youtubeClip(clip: Clip) {
   return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch;
 }
 
-function rememberYoutubePlayback(state: Salon) {
+function rememberPlayback(state: Salon) {
   const clip = state.current;
-  if (state.playback.playing === true && clip && youtubeClip(clip) && videoId.test(clip.id)
-    && !state.watchedYoutubeIds.includes(clip.id)) {
+  if (!state.playback.playing || !clip) return;
+  if (youtubeClip(clip) && videoId.test(clip.id) && !state.watchedYoutubeIds.includes(clip.id)) {
     state.watchedYoutubeIds.push(clip.id);
   }
+  if (!clip.played) {
+    if (state.playlistSettings.status === "unplayed" && filterPlaylist([clip], state.playlistSettings).length) {
+      state.unplayedCursor = clip.key;
+    }
+    updateClip(state, clip.key, { played: true });
+  }
+}
+
+function readPlaylistSettings(input: unknown): PlaylistSettings {
+  const invalid = () => new RequestError(400, "Filtres de playlist invalides.");
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw invalid();
+  const values = input as Record<string, unknown>;
+  const settings = { ...defaultSettings };
+  for (const key of Object.keys(settings) as (keyof PlaylistSettings)[]) {
+    const value = values[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value.length > (key === "channel" ? 120 : key === "by" ? 28 : 100)) throw invalid();
+    Object.assign(settings, { [key]: value.trim() });
+  }
+  if (!Object.hasOwn(playlistSorts, settings.sort) ||
+    settings.source && !Object.hasOwn(clipSources, settings.source) ||
+    settings.platform && !Object.hasOwn(platforms, settings.platform) ||
+    !["", "played", "unplayed"].includes(settings.status)) throw invalid();
+  return settings;
+}
+
+function playlistView(state: Salon) {
+  const ordered = orderedPlaylist(state.playlist, state.playlistSettings.sort);
+  const visible = filterPlaylist(ordered, state.playlistSettings);
+  const current = state.current?.key;
+  // A started clip leaves the unplayed list. Continue after its original slot.
+  if (current && state.unplayedCursor === current) {
+    const index = ordered.findIndex(clip => clip.key === current);
+    const remaining = new Set(ordered.slice(index + 1).map(clip => clip.key));
+    return { ordered, visible, next: visible.find(clip => remaining.has(clip.key)) };
+  }
+  return { ordered, visible, next: nextPlaylistClip(visible, current) };
 }
 
 function canControlPlayback(state: Salon, host: boolean) {
@@ -101,8 +139,7 @@ function parseState(raw: string): Salon {
   if (state.current?.twitch?.kind === "video") state.rates = fileRates;
   state.preferredRate ??= 1;
   state.watchedYoutubeIds ??= [];
-  // The legacy history also contains cued clips that never played.
-  rememberYoutubePlayback(state);
+  state.playlistSettings ??= { ...defaultSettings };
   const now = Date.now();
   const available = (clip: Clip) => !clip.file || clip.file.expiresAt > now;
   state.queue = state.queue.filter(available);
@@ -122,8 +159,18 @@ function parseState(raw: string): Salon {
     visible.add(clip.id);
     return [youtube.get(clip.id)!];
   });
-  const retained = new Set(state.playlist.map((clip) => clip.key));
-  state.queue = state.queue.filter((clip) => retained.has(clip.key) && clip.key !== state.current?.key);
+  // Old rooms only recorded the current order and the YouTube videos actually started.
+  const watched = new Set(state.watchedYoutubeIds);
+  state.playlist.forEach((clip, index) => {
+    clip.addedOrder ??= index + 1;
+    if (youtubeClip(clip) && watched.has(clip.id)) clip.played = true;
+    if (clip.twitch?.kind === "live") clip.channel ??= clip.id;
+  });
+  const retained = new Map(state.playlist.map(clip => [clip.key, clip]));
+  if (state.current) state.current = retained.get(state.current.key) ?? state.current;
+  state.queue = state.queue.filter(clip => retained.has(clip.key) && clip.key !== state.current?.key)
+    .map(clip => retained.get(clip.key)!);
+  rememberPlayback(state);
   return state;
 }
 
@@ -135,6 +182,8 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
   const own = people.find((person) => person.token === token);
   if (!own) throw new RequestError(403, "Rejoins le salon pour continuer.");
   const host = room.host === token;
+  const { ordered, visible, next } = playlistView(state);
+  const queued = new Set(state.queue.map(clip => clip.key));
   const stripVotes = (clip: Clip) => ({ ...clip, votes: clip.votes.map(() => "") });
   return {
     code: room.code, now: Date.now(), version: room.version, host,
@@ -143,12 +192,14 @@ async function snapshot(room: RoomRow, token: string, state: Salon): Promise<Sna
       name: person.name, host: room.host === person.token, me: person.token === token,
     })),
     listed: room.listed === true,
+    playlistKeys: visible.map(clip => clip.key),
+    nextPlaylistKey: next?.key ?? null,
     voted: state.playlist.filter((clip) => clip.votes.includes(token)).map((clip) => clip.key),
     state: {
       ...state,
       current: state.current && stripVotes(state.current),
-      queue: state.queue.map(stripVotes),
-      playlist: state.playlist.map(stripVotes),
+      queue: ordered.filter(clip => queued.has(clip.key)).map(stripVotes),
+      playlist: ordered.map(stripVotes),
       history: state.history.map(stripVotes),
       reactions: state.reactions.filter((reaction) => reaction.at > now - 8500),
     },
@@ -164,7 +215,7 @@ export async function createRoom(token: string, input: Record<string, unknown>) 
   const code = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const state: Salon = {
     title, current: null, playback: { position: 0, playing: false, changed: now, rate: 1 },
-    queue: [], playlist: [], history: [], watchedYoutubeIds: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
+    queue: [], playlist: [], playlistSettings: { ...defaultSettings }, history: [], watchedYoutubeIds: [], messages: [], reactions: [], control: "all", preferredRate: 1, rates: [1],
   };
   const room = { code, host: token, version: 1, state: JSON.stringify(state), updatedAt: now, activeAt: now, listed: input.listed === true };
   await db.batch([
@@ -190,21 +241,23 @@ export async function getRoom(code: string, token: string) {
   return snapshot(room, token, state);
 }
 
-async function getYoutubeTitle(id: string) {
+type YoutubeMetadata = { title: string; channel: string };
+
+async function getYoutubeMetadata(id: string): Promise<YoutubeMetadata> {
   try {
     const watch = `https://www.youtube.com/watch?v=${id}`;
     const result = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`, { signal: AbortSignal.timeout(3500) });
     if (result.ok) {
-      const metadata = await result.json<{ title?: string }>();
-      return label(metadata.title, 160);
+      const metadata = await result.json<{ title?: string; author_name?: string }>();
+      return { title: label(metadata.title, 160), channel: label(metadata.author_name, 120) };
     }
   } catch {
     // Keep the existing label and allow a later lookup.
   }
-  return "";
+  return { title: "", channel: "" };
 }
 
-async function clipFor(input: unknown, name: string, action: unknown, titleInput: unknown): Promise<Clip> {
+async function clipFor(input: unknown, name: string, action: unknown, titleInput: unknown, channelInput: unknown): Promise<Clip> {
   const provider = streamingAction(action);
   const twitchExtension = action === "twitch-add";
   if (typeof input === "string" && action !== "playlist-add" && !twitchExtension) {
@@ -222,13 +275,16 @@ async function clipFor(input: unknown, name: string, action: unknown, titleInput
   if (twitchExtension && twitch?.twitch.kind !== "video") throw new RequestError(400, "Ouvre une rediffusion Twitch pour l’ajouter.");
   if (twitch) return {
     ...twitch, key: crypto.randomUUID(), by: name, votes: [],
+    channel: twitch.twitch.kind === "live" ? twitch.id : twitchExtension && label(channelInput, 120) || undefined,
     title: twitchExtension && label(titleInput, 160)
       || (twitch.twitch.kind === "live" ? `Twitch · ${twitch.id}` : `Rediffusion Twitch · ${twitch.id}`),
   };
   const video = typeof input === "string" ? videoLink(input) : null;
   if (!video) throw new RequestError(400, "Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
-  const title = await getYoutubeTitle(video.id) || youtubeFallbackTitle(video.id);
-  return { ...video, key: crypto.randomUUID(), title, by: name, votes: [] };
+  const metadata = await getYoutubeMetadata(video.id);
+  const title = metadata.title || action === "playlist-add" && label(titleInput, 160) || youtubeFallbackTitle(video.id);
+  const channel = metadata.channel || action === "playlist-add" && label(channelInput, 120) || undefined;
+  return { ...video, key: crypto.randomUUID(), title, channel, by: name, votes: [] };
 }
 
 function newClip(id: string, name: string): Clip {
@@ -240,6 +296,7 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
     const previous = state.current;
     state.history = [previous, ...state.history.filter((entry) => entry.key !== previous.key)].slice(0, 24);
   }
+  delete state.unplayedCursor;
   state.current = clip;
   const twitchVod = clip?.twitch?.kind === "video";
   state.rates = clip?.file || clip?.direct || twitchVod ? fileRates : [1];
@@ -248,7 +305,7 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
 }
 
 function apply(state: Salon, input: Record<string, unknown>, token: string, name: string, host: boolean,
-  clip?: Clip, direct?: Clip[], titles?: Map<string, string>) {
+  clip?: Clip, direct?: Clip[], titles?: Map<string, YoutubeMetadata>) {
   const now = Math.max(Date.now(), state.playback.changed + 1);
   const provider = streamingAction(input.action);
   const stream = clipStream(state.current);
@@ -256,7 +313,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const twitchVod = state.current?.twitch?.kind === "video" ? state.current.twitch : null;
   const positionLimit = twitchVod ? twitchVod.duration ?? twitchVideoLimit : stream?.duration ?? 43200;
   const canControl = canControlPlayback(state, host);
-  const requiresControl = ["playback", "prime-playback", "netflix-playback", "rate", "next", "take", "move", "reorder", "remove", "playlist-remove", "end"].includes(String(input.action));
+  const requiresControl = ["playback", "prime-playback", "netflix-playback", "rate", "next", "take", "move", "reorder", "playlist-settings", "remove", "playlist-remove", "end"].includes(String(input.action));
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const key = input.action === "playlist-remove"
     ? state.playlist.find((entry) => youtubeClip(entry) && entry.id === input.video)?.key
@@ -267,9 +324,24 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const containsTwitch = (video: Clip) => state.playlist.some((entry) => entry.twitch?.kind === video.twitch?.kind && entry.id === video.id);
   function rememberClips(clips: Clip[]) {
     if (state.playlist.length + clips.length > playlistLimit) throw new RequestError(409, "La playlist est pleine.");
+    let order = state.playlist.reduce((max, entry) => Math.max(max, entry.addedOrder ?? 0), 0);
+    for (const entry of clips) {
+      entry.addedOrder = ++order;
+      entry.played = youtubeClip(entry) && state.watchedYoutubeIds.includes(entry.id);
+    }
     state.playlist.push(...clips);
   }
   switch (input.action) {
+    case "playlist-settings": {
+      const settings = readPlaylistSettings(input.settings);
+      if (sameSettings(settings, state.playlistSettings)) return false;
+      if (input.baseSettings !== undefined && !sameSettings(readPlaylistSettings(input.baseSettings), state.playlistSettings)) {
+        throw new RequestError(409, "La sélection du salon a changé. Rouvre les filtres pour la modifier.");
+      }
+      delete state.unplayedCursor;
+      state.playlistSettings = settings;
+      break;
+    }
     case "add-direct": {
       if (!direct?.length) throw new RequestError(400, "Aucun fichier sélectionné.");
       const alreadyAdded = new Set([state.current, ...state.playlist, ...state.history].map((entry) => entry?.key));
@@ -314,10 +386,10 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       }
       clip.source = provider ? "extension" : "salon";
       rememberClips([clip]);
-      if ((!state.current || (state.current.file && state.current.file.expiresAt <= now) || activate) && (canControl || clip.file)) {
+      const available = !state.current || state.current.file && state.current.file.expiresAt <= now;
+      if (activate || (available && (canControl || clip.file) && filterPlaylist([clip], state.playlistSettings).length)) {
         loadClip(state, clip, now, false);
-      }
-      else {
+      } else {
         if (state.queue.length >= 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
         state.queue.push(clip);
       }
@@ -346,7 +418,14 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (!free) throw new RequestError(409, "La file contient déjà 50 vidéos.");
       const clips = unique.slice(0, free).map((id) => newClip(id, name));
       rememberClips(clips);
-      if (!state.current && canControl) loadClip(state, clips.shift()!, now, false);
+      if (!state.current && canControl) {
+        const first = filterPlaylist(orderedPlaylist(clips, state.playlistSettings.sort), state.playlistSettings)[0];
+        if (first) {
+          clips.splice(clips.indexOf(first), 1);
+          loadClip(state, first, now, false);
+        }
+      }
+      if (state.queue.length + clips.length > 50) throw new RequestError(409, "La file contient déjà 50 vidéos.");
       state.queue.push(...clips);
       break;
     }
@@ -354,9 +433,13 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (!titles?.size) return false;
       let updated = false;
       for (const entry of state.playlist) {
-        const title = titles.get(entry.id);
-        if (title && needsYoutubeTitle(entry)) {
-          entry.title = title;
+        const metadata = titles.get(entry.id);
+        if (!metadata || !needsYoutubeMetadata(entry)) continue;
+        const patch: Partial<Clip> = {};
+        if (metadata.title && needsYoutubeTitle(entry)) patch.title = metadata.title;
+        if (metadata.channel && !entry.channel) patch.channel = metadata.channel;
+        if (patch.title || patch.channel) {
+          updateClip(state, entry.key, patch);
           updated = true;
         }
       }
@@ -367,7 +450,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       const title = label(input.title, 160);
       let changed = false;
       if (title && needsYoutubeTitle(state.current)) {
-        state.current.title = title;
+        updateClip(state, state.current.key, { title });
         changed = true;
       }
       const rates = availableRates(input.rates);
@@ -432,7 +515,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (state.current?.key !== input.key) return false;
       const ending = input.action === "end";
       if (ending && (!state.current || !state.playback.playing || state.playback.changed !== input.changed)) return false;
-      const next = nextPlaylistClip(state.playlist, state.current?.key);
+      const next = playlistView(state).next;
       if (!next) {
         if (!ending) return false;
         const duration = twitchLive ? 0 : typeof input.duration === "number" && Number.isFinite(input.duration)
@@ -447,37 +530,42 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
     }
     case "take":
       if (playlistIndex < 0 || state.current?.key === input.key) return false;
+      if (!filterPlaylist([state.playlist[playlistIndex]], state.playlistSettings).length) {
+        throw new RequestError(409, "Cette vidéo ne fait plus partie de la sélection.");
+      }
       if (index >= 0) state.queue.splice(index, 1);
       loadClip(state, state.playlist[playlistIndex], now, true);
       break;
     case "playlist-remove":
-    case "remove":
+    case "remove": {
       if (playlistIndex < 0) return false;
+      const next = state.current?.key === key ? playlistView(state).next : undefined;
       state.playlist.splice(playlistIndex, 1);
       if (index >= 0) state.queue.splice(index, 1);
       if (state.current?.key === key) {
-        const next = state.playlist[playlistIndex];
         state.queue = state.queue.filter((entry) => entry.key !== next?.key);
         loadClip(state, next ?? null, now, state.playback.playing);
       }
       break;
-    case "reorder": {
-      if (input.direction !== -1 && input.direction !== 1) throw new RequestError(400, "Déplacement invalide.");
-      if (playlistIndex < 0) return false;
-      const destination = playlistIndex + input.direction;
-      if (destination < 0 || destination >= state.playlist.length) return false;
-      const [moved] = state.playlist.splice(playlistIndex, 1);
-      state.playlist.splice(destination, 0, moved);
-      const rank = new Map(state.playlist.map((entry, order) => [entry.key, order]));
-      const last = state.playlist.length;
-      state.queue.sort((left, right) => (rank.get(left.key) ?? last) - (rank.get(right.key) ?? last));
-      break;
     }
     case "move":
-      if (playlistIndex <= 0) return false;
-      state.playlist.unshift(state.playlist.splice(playlistIndex, 1)[0]);
-      if (index > 0) state.queue.unshift(state.queue.splice(index, 1)[0]);
+    case "reorder": {
+      if (input.action === "reorder" && input.direction !== -1 && input.direction !== 1) throw new RequestError(400, "Déplacement invalide.");
+      const { visible } = playlistView(state);
+      const from = visible.findIndex(entry => entry.key === key);
+      const to = input.action === "move" ? 0 : from + Number(input.direction);
+      if (from < 0 || from === to || to < 0 || to >= visible.length) return false;
+      // Freeze the displayed order into the matching slots, leaving hidden entries in place.
+      visible.splice(to, 0, visible.splice(from, 1)[0]);
+      const keys = new Set(visible.map(entry => entry.key));
+      let i = 0;
+      state.playlist = state.playlist.map(entry => keys.has(entry.key) ? visible[i++] : entry);
+      delete state.unplayedCursor;
+      state.playlistSettings = { ...state.playlistSettings, sort: "manual" };
+      const queued = new Set(state.queue.map(entry => entry.key));
+      state.queue = state.playlist.filter(entry => queued.has(entry.key));
       break;
+    }
     case "vote": {
       if (playlistIndex < 0) return false;
       const clip = state.playlist[playlistIndex];
@@ -551,26 +639,26 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     return getRoom(code, token);
   }
   const clip = input.action === "add" || input.action === "playlist-add" || input.action === "twitch-add" || provider && input.action === `${provider}-add`
-    ? await clipFor(input.url, own.name, input.action, input.title)
+    ? await clipFor(input.url, own.name, input.action, input.title, input.channel)
     : input.action === "add-file" && file && !Array.isArray(file) ? { ...file, by: own.name } : undefined;
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
   const direct = input.action === "add-direct" && Array.isArray(file)
     ? file.map((entry) => ({ ...entry, by: own.name })) : undefined;
-  let titles: Map<string, string> | undefined;
+  let titles: Map<string, YoutubeMetadata> | undefined;
   if (input.action === "playlist-titles") {
     const requested = input.ids;
     if (!Array.isArray(requested) || !requested.length || requested.length > youtubeTitleBatch) {
       throw new RequestError(400, "Titres demandés invalides.");
     }
-    const candidates = new Set(parseState(room.state).playlist.filter(needsYoutubeTitle).map((entry) => entry.id));
+    const candidates = new Set(parseState(room.state).playlist.filter(needsYoutubeMetadata).map((entry) => entry.id));
     const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && candidates.has(id)))];
-    titles = new Map(await Promise.all(ids.map(async (id) => [id, await getYoutubeTitle(id)] as const)));
+    titles = new Map(await Promise.all(ids.map(async (id) => [id, await getYoutubeMetadata(id)] as const)));
   }
   for (let attempt = 0; attempt < 6; attempt++) {
     const latest = attempt === 0 ? room : await roomRow(code);
     const state = parseState(latest.state);
     if (!apply(state, input, token, own.name, latest.host === token, clip, direct, titles)) return snapshot(latest, token, state);
-    rememberYoutubePlayback(state);
+    rememberPlayback(state);
     const version = latest.version + 1;
     const now = Date.now();
     const write = await db.update(rooms).set({

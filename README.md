@@ -14,6 +14,16 @@ Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, 
 
 Quand YouTube fournit des chapitres, leurs repères et le titre du chapitre en cours apparaissent sur la barre du salon. Clique sur un repère ou choisis un chapitre dans la liste sous la barre pour y déplacer la lecture synchronisée. La liste donne accès à chaque chapitre, même quand les repères sont très proches.
 
+## Trier et filtrer la playlist
+
+Dans le salon, choisis l’ordre de lecture au-dessus de la liste. **Agrandir la playlist** lui donne toute la place du panneau de discussion. Le tri par titre ou chaîne tient compte des numéros d’épisode. Tu peux aussi classer les vidéos par date d’ajout, nombre de votes ou pseudo. Pour les anciennes playlists, l’ordre enregistré avant la mise à jour sert d’ordre d’ajout initial.
+
+Ouvre **Filtres** pour chercher un titre, une chaîne ou un pseudo. Combine cette recherche avec la chaîne, le participant, la plateforme, la provenance et l’état de lecture. **Appliquer au salon** enregistre la sélection pour tous les participants et pour l’extension **1.8.0**. La chaîne apparaît quand elle est disponible. Les anciennes vidéos YouTube sont complétées à l’ouverture du salon.
+
+La vidéo en cours continue. **À suivre** indique quelle vidéo sera lancée à la fin ou avec **Vidéo suivante**. Pour commencer au début de la sélection, utilise le bouton de lecture à côté de **Filtres**. Tu peux aussi choisir un titre dans la liste. Quand il ne reste plus de vidéo à enchaîner, le lecteur s’arrête.
+
+Déplacer une vidéo passe en **Ordre manuel** et conserve les filtres. La croix à côté de **Filtres** réaffiche les vidéos masquées en gardant le tri. Les coches sur YouTube tiennent toujours compte de la playlist complète.
+
 ## Ajouter des vidéos depuis YouTube
 
 1. [Télécharge l’extension pour Chrome, Edge ou Brave](https://projection-commune.emmanuel-galland117.chatgpt.site/extension-projection-commune.zip) et suis le [guide d’installation](extension/README.md).

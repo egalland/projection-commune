@@ -15,6 +15,14 @@ Chaque participant associe son extension au même salon. Les ajouts n’interrom
 
 Les nouveaux titres sont marqués **Extension**, **Ajout dans le salon** ou **Playlist YouTube** selon leur provenance.
 
+## Tri et filtres du salon
+
+Depuis la version 1.8.0, ouvre **Tri et filtres**, choisis l’ordre de lecture et clique sur **Appliquer au salon**. Tu peux chercher un titre, une chaîne ou un pseudo, puis combiner les filtres par chaîne, participant, provenance, plateforme et état de lecture. Les chaînes apparaissent quand leur nom est disponible.
+
+La sélection et l’ordre sont partagés avec les participants. Le lecteur continue la vidéo en cours et enchaîne les vidéos de la sélection. Les boutons de déplacement passent en ordre manuel. **Réinitialiser** réaffiche toute la playlist dans l’ordre manuel. Les vidéos masquées gardent leur coche sur YouTube.
+
+Si l’hôte se réserve les commandes, les autres participants peuvent consulter les réglages. Si quelqu’un les modifie pendant ta saisie, clique sur **Actualiser** pour récupérer les réglages du salon avant de refaire ton choix.
+
 ## Prime Video et Netflix
 
 Chaque participant associe son extension au même salon. Sur Prime Video ou Netflix, clique sur **Ajouter au salon**. Tu peux aussi coller le lien du titre dans La commune. Pour une série Netflix, utilise le lien de lecture de l’épisode voulu. Sélectionne le titre dans la playlist, puis ouvre-le depuis le salon sur chaque navigateur.

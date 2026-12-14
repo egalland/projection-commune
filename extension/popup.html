@@ -36,7 +36,70 @@
         <a id="open-room" target="_blank" rel="noopener">Ouvrir le salon</a>
       </div>
       <button id="add-current" class="primary" type="button">Ajouter la vidéo ouverte</button>
-      <p id="empty" hidden>La playlist est vide.</p>
+      <details id="selection">
+        <summary>Tri et filtres <span id="selection-summary"></span></summary>
+        <form id="filters">
+          <fieldset id="filter-fields" aria-label="Tri et filtres du salon">
+            <label class="wide">Recherche
+              <input type="search" name="query" placeholder="Titre, chaîne ou pseudo" maxlength="100" autocomplete="off">
+            </label>
+            <label>Ordre de lecture
+              <select name="sort">
+                <option value="manual">Ordre manuel</option>
+                <option value="title-asc">Titre A–Z</option>
+                <option value="title-desc">Titre Z–A</option>
+                <option value="channel-asc">Chaîne A–Z</option>
+                <option value="channel-desc">Chaîne Z–A</option>
+                <option value="newest">Ajouts récents</option>
+                <option value="oldest">Ajouts anciens</option>
+                <option value="votes">Plus de votes</option>
+                <option value="by">Ajouté par · A à Z</option>
+              </select>
+            </label>
+            <label>Chaîne
+              <select name="channel"><option value="">Toutes</option></select>
+            </label>
+            <label>Ajouté par
+              <select name="by"><option value="">Tout le monde</option></select>
+            </label>
+            <label>Provenance
+              <select name="source">
+                <option value="">Toutes</option>
+                <option value="salon">Salon</option>
+                <option value="extension">Extension</option>
+                <option value="youtube-playlist">Playlist YouTube</option>
+              </select>
+            </label>
+            <label>Plateforme
+              <select name="platform">
+                <option value="">Toutes</option>
+                <option value="youtube">YouTube</option>
+                <option value="twitch">Twitch</option>
+                <option value="netflix">Netflix</option>
+                <option value="prime">Prime Video</option>
+                <option value="file">Fichier partagé</option>
+                <option value="direct">VLC direct</option>
+              </select>
+            </label>
+            <label>Lecture
+              <select name="status">
+                <option value="">Toutes</option>
+                <option value="played">Déjà lancées</option>
+                <option value="unplayed">Jamais lancées</option>
+              </select>
+            </label>
+            <button type="button" id="reset-filters">Réinitialiser</button>
+            <button type="submit" class="primary" id="apply-filters">Appliquer au salon</button>
+          </fieldset>
+          <p id="read-only" hidden>Seul l’hôte peut modifier la sélection.</p>
+          <div id="conflict" role="alert" hidden>
+            <span>La sélection du salon a changé.</span>
+            <button type="button" id="load-filters" class="quiet">Actualiser</button>
+          </div>
+        </form>
+      </details>
+      <p id="outside-selection" hidden></p>
+      <p id="empty" hidden></p>
       <ol id="playlist" aria-label="Playlist du salon"></ol>
     </section>
     <p id="status" role="status" aria-live="polite"></p>

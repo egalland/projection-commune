@@ -3,12 +3,14 @@
 import {
   ArrowUp, ArrowDown, AudioLines, Check, ChevronRight, Clapperboard, Clock3, Copy, Crown, ExternalLink, Film, Gamepad2,
   Headphones, Link2, ListMusic, LockKeyhole, LogIn, LogOut, MessageCircle, Pause, PenLine, Play, Plus, Puzzle,
-  Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
+  Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, SlidersHorizontal, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { clipSources, clipStream, needsYoutubeTitle, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, twitchVideoLimit, videoLink,
+import { clipSources, clipStream, needsYoutubeMetadata, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, twitchVideoLimit, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
+import { PlaylistFilters, PlaylistTools } from "./playlist-controls";
+import { defaultSettings, type PlaylistSettings } from "@/lib/playlist";
 import { PlaybackTimeline } from "./playback-timeline";
 import { FilePlayer } from "./file-player";
 import { TwitchPlayer } from "./twitch-player";
@@ -27,7 +29,7 @@ const example = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
 const savedNameKey = "projection-name";
 const codePattern = /^[a-f0-9]{12}$/;
 type SettingsSection = "room" | "history" | "reactions";
-type DialogName = "create" | "join" | "invite" | "playlist" | "rooms" | "settings" | "vlc";
+type DialogName = "create" | "join" | "invite" | "playlist" | "filters" | "rooms" | "settings" | "vlc";
 const vlcKeyStorage = "projection-vlc-key";
 
 function getToken() {
@@ -74,11 +76,14 @@ function clipLabel(clip: Clip) {
   return clip.title?.trim() || clipStream(clip)?.label || (clip.twitch ? "Twitch" : clip.file || clip.direct ? "Fichier vidéo" : youtubeFallbackTitle(clip.id));
 }
 
-function ClipTitle({ clip, current = false }: { clip: Clip; current?: boolean }) {
+function ClipTitle({ clip, current = false, upcoming = false }: { clip: Clip; current?: boolean; upcoming?: boolean }) {
   const title = clipLabel(clip);
   const stream = clipStream(clip);
   const source = clip.source ?? (clip.file || clip.direct || clip.twitch || stream ? "salon" : undefined);
-  return <span className="clip-copy"><b title={title}>{title}</b><span className="clip-meta">
+  return <span className="clip-copy"><b title={title}>{title}</b>
+    {clip.channel && <span className="clip-channel" title={clip.channel}>{clip.channel}</span>}
+    <span className="clip-meta">
+    {upcoming && <span className="upcoming-label">À suivre</span>}
     {stream && <span className="clip-source" data-clip-source={stream.provider}>{stream.label}</span>}
     {clip.twitch && <span className="clip-source" data-clip-source="twitch">{clip.twitch.kind === "live" ? "Twitch · Direct" : "Twitch · Rediffusion"}</span>}
     {source && <span className="clip-source" data-clip-source={source}>{clipSources[source]}</span>}
@@ -96,6 +101,7 @@ export default function Page() {
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const cinema = useCinema({ dialogOpen: Boolean(dialog) });
   const [cinemaChat, setCinemaChat] = useState(true);
+  const [playlistExpanded, setPlaylistExpanded] = useState(false);
   const [cinemaQueue, setCinemaQueue] = useState(true);
   const [boardRoom, setBoardRoom] = useState<string | null>(null);
   const [boardAnchor, setBoardAnchor] = useState<HTMLButtonElement | null>(null);
@@ -148,6 +154,7 @@ export default function Page() {
   const [clock, setClock] = useState(0);
   const pendingSeek = useRef<{ code: string; key: string; position: number } | null>(null);
   const displayedClock = useRef<{ code: string; key?: string; changed: number; position: number } | null>(null);
+  const [savingSelection, setSavingSelection] = useState(false);
   const [playlist, setPlaylist] = useState("");
   const [playlistURL, setPlaylistURL] = useState("");
   const [playlistIds, setPlaylistIds] = useState<string[] | null>(null);
@@ -192,22 +199,27 @@ export default function Page() {
   const duration = twitchLive ? 0 : stream ? stream.duration ?? 0
     : (twitchVod ? twitch.duration : undefined) ?? reading?.duration ?? current?.direct?.duration ?? 0;
   const queue = state?.queue ?? [];
-  const playlistEntries = state?.playlist ?? (current ? [current, ...queue] : queue);
-  const upcoming = nextPlaylistClip(playlistEntries, current?.key);
+  const allClips = state?.playlist ?? (current ? [current, ...queue] : queue);
+  const settings = state?.playlistSettings ?? defaultSettings;
+  const visibleKeys = room?.playlistKeys && new Set(room.playlistKeys);
+  const playlistEntries = visibleKeys ? allClips.filter(clip => visibleKeys.has(clip.key)) : allClips;
+  const upcoming = room?.nextPlaylistKey === undefined ? nextPlaylistClip(playlistEntries, current?.key)
+    : playlistEntries.find(clip => clip.key === room.nextPlaylistKey);
   const history = state?.history ?? [];
   const messages = state?.messages ?? [];
   const canControl = room?.canControl ?? false;
   const playing = state?.playback.playing ?? false;
-  const playlistFree = Math.min(50 - queue.length + Number(!current && canControl), playlistLimit - playlistEntries.length);
+  const playlistFree = Math.min(50 - queue.length + Number(!current && canControl), playlistLimit - allClips.length);
   const shareUrl = room && typeof window !== "undefined" ? `${location.origin}/?salon=${room.code}` : "";
 
   const leaveRoomCinema = useEffectEvent(() => { void cinema.toggle(); });
   const revealDrawingChat = useEffectEvent(() => {
     setCinemaControls(true);
+    setPlaylistExpanded(false);
     setCinemaChat(true);
   });
   useEffect(() => {
-    if (cinema.active && drawing.active) revealDrawingChat();
+    if (drawing.active) revealDrawingChat();
   }, [cinema.active, drawing.active]);
 
   useEffect(() => {
@@ -267,7 +279,7 @@ export default function Page() {
     if (lookup.inFlight) return;
     const now = Date.now();
     const clips = state.playlist ?? (state.current ? [state.current, ...state.queue] : state.queue);
-    const ids = [...new Set(clips.filter(needsYoutubeTitle).map((clip) => clip.id))]
+    const ids = [...new Set(clips.filter(needsYoutubeMetadata).map((clip) => clip.id))]
       .filter((id) => now - (lookup.attempts.get(id) ?? -Infinity) >= 90000)
       .slice(0, youtubeTitleBatch);
     if (!ids.length) return;
@@ -511,6 +523,24 @@ export default function Page() {
     }
   }
 
+  async function saveSelection(selection: PlaylistSettings) {
+    if (!room || !canControl || savingSelection) return;
+    setSavingSelection(true);
+    setDialogError("");
+    try {
+      accept(await request(room.code, { action: "playlist-settings", settings: selection, baseSettings: settings }));
+      if (activeCode.current !== room.code) return;
+      if (dialog === "filters") setDialog(null);
+      if (playlistList.current) playlistList.current.scrollTop = 0;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "La sélection n’a pas été enregistrée.";
+      if (dialog === "filters") setDialogError(message);
+      else setNotice(message);
+    } finally {
+      setSavingSelection(false);
+    }
+  }
+
   async function addVideo(event: FormEvent) {
     event.preventDefault();
     if (adding) return;
@@ -645,6 +675,7 @@ export default function Page() {
     filmUpload.current?.controller.abort();
     live.current = null;
     setRoom(null);
+    setPlaylistExpanded(false);
     setPendingCode("");
     setDialog(null);
     window.history.replaceState(null, "", "/");
@@ -988,7 +1019,7 @@ export default function Page() {
               <label className="sr-only" htmlFor="video-url">Lien vidéo</label>
               <div className="add-row">
                 <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="YouTube, Twitch, Prime Video ou Netflix" maxLength={1024} required/>
-                <button type="submit" className="button primary" disabled={adding}><Plus size={18}/> {adding ? "Ajout…" : "Ajouter"}</button>
+                <button type="submit" className="button primary" aria-label={adding ? "Ajout…" : "Ajouter"} disabled={adding}><Plus size={18}/> <span>{adding ? "Ajout…" : "Ajouter"}</span></button>
                 {room && <button type="button" className="button secondary link-action"
                   title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
                   disabled={Boolean(filmProgress)} onClick={() => fileInput.current?.click()}><Upload size={17}/> <span>Fichier</span></button>}
@@ -1012,10 +1043,17 @@ export default function Page() {
             </form>
           </div>
 
-          <aside className="side" aria-label="Playlist, calque et discussion">
+          <aside className="side" aria-label="Playlist, calque et discussion"
+            data-playlist-expanded={room && !cinema.active && playlistExpanded || undefined}>
             <CinemaPanel name="queue" title="Playlist" icon={<ListMusic size={19}/>} active={cinema.active}
               open={cinemaQueue} onClose={() => setCinemaQueue(false)} actions={<>
-                <span className="rail-count">{playlistEntries.length}</span>
+                <span className="rail-count">{playlistEntries.length}{playlistEntries.length !== allClips.length && " / " + allClips.length}</span>
+                {room && !cinema.active && !drawing.active && <button type="button" className="icon-btn playlist-resize"
+                  aria-expanded={playlistExpanded} aria-controls="cinema-queue" onClick={() => setPlaylistExpanded(!playlistExpanded)}
+                  title={playlistExpanded ? "Réduire la playlist" : "Agrandir la playlist"}
+                  aria-label={playlistExpanded ? "Réduire la playlist" : "Agrandir la playlist"}>
+                  {playlistExpanded ? <Minimize size={16}/> : <Maximize size={16}/>}
+                </button>}
                 {room && !cinema.active && <button type="button" ref={setBoardAnchor} className="icon-btn open-room-board"
                   title="Outils du calque" aria-label="Ouvrir les outils du calque" aria-expanded={showBoard} data-deposit-control
                   onClick={() => setBoardRoom(showBoard ? null : room.code)}><PenLine size={17}/></button>}
@@ -1026,12 +1064,20 @@ export default function Page() {
                   onClick={focusVideoLink}><Plus size={19}/></button>
               </>}>
               <div className="panel-content">
+                {room && <PlaylistTools settings={settings} canControl={canControl} saving={savingSelection}
+                  save={saveSelection} open={() => openDialog("filters")} first={playlistEntries[0]}
+                  playFirst={clip => {
+                    if (clip.key === current?.key) updatePlayback(clip.start, true);
+                    else void send({ action: "take", key: clip.key });
+                  }}/>}
+                {current && visibleKeys && !visibleKeys.has(current.key) && <span className="playlist-outside"
+                  title={clipLabel(current)}>Hors sélection · {clipLabel(current)}</span>}
                 {playlistEntries.length ? <ol className="clip-list" ref={playlistList}>{playlistEntries.map((clip, index) => {
                   const active = clip.key === current?.key;
                   const playable = canControl && !active;
-                  const entry = <><Thumb clip={clip} playable={playable}/><ClipTitle clip={clip} current={active}/></>;
+                  const entry = <><Thumb clip={clip} playable={playable}/><ClipTitle clip={clip} current={active} upcoming={clip.key === upcoming?.key}/></>;
                   return <li className={active ? "queue-clip playlist-item queue-current" : "queue-clip playlist-item"}
-                    ref={active ? activePlaylistRow : undefined} aria-current={active || undefined} key={clip.key}>
+                    ref={active ? activePlaylistRow : undefined} data-upcoming={clip.key === upcoming?.key || undefined} aria-current={active || undefined} key={clip.key}>
                     {canControl ? <button type="button" className="clip-launch"
                       aria-label={playable ? `Lire « ${clipLabel(clip)} »` : undefined}
                       aria-disabled={active || undefined} tabIndex={active ? -1 : undefined}
@@ -1049,7 +1095,9 @@ export default function Page() {
                       </>}
                     </div>
                   </li>;
-                })}</ol> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo dans la playlist</b></div>}
+                })}</ol> : allClips.length ? <div className="panel-empty playlist-no-match">
+                  <b>Aucune vidéo ne correspond aux filtres.</b>
+                </div> : <div className="panel-empty"><div className="empty-icon"><ListMusic size={25}/></div><b>Aucune vidéo dans la playlist</b></div>}
               </div>
             </CinemaPanel>
             <CinemaPanel name="chat" title="Discussion" icon={<MessageCircle size={18}/>} active={cinema.active}
@@ -1098,15 +1146,16 @@ export default function Page() {
       {notice && <div className="toast" role="status">{notice}<button className="icon-btn" aria-label="Fermer" onClick={() => setNotice("")}><X size={17}/></button></div>}
 
       <dialog ref={modal} aria-labelledby="dialog-heading"
-        className={dialog === "playlist" ? "dialog playlist-dialog" : dialog === "settings" ? "dialog settings-dialog" : "dialog"}
-        onCancel={(event) => { if (busy) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }}
+        className={dialog === "filters" ? "dialog filter-dialog" : dialog === "playlist" ? "dialog playlist-dialog" : dialog === "settings" ? "dialog settings-dialog" : "dialog"}
+        onCancel={(event) => { if (busy || savingSelection) event.preventDefault(); else { setDialog(null); joinNotice.current = false; } }}
         onKeyDown={(event) => { if (dialog === "settings" && event.key === "Escape" && !event.defaultPrevented) setDialog(null); }}
-        onClick={(event) => { if (event.target === event.currentTarget && !busy && dialog !== "settings") { setDialog(null); joinNotice.current = false; } }}>
+        onClick={(event) => { if (event.target === event.currentTarget && !busy && !savingSelection && dialog !== "settings") { setDialog(null); joinNotice.current = false; } }}>
         {dialog && <div className="dialog-inner">
-          <button type="button" className="icon-btn close-dialog" aria-label="Fermer" disabled={busy} onClick={() => { setDialog(null); joinNotice.current = false; }}><X size={20}/></button>
-          <div className="empty-icon">{dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : dialog === "rooms" ? <Users size={24}/> : dialog === "settings" ? <Settings2 size={24}/> : <Clapperboard size={24}/>}</div>
-          <h2 id="dialog-heading">{dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : dialog === "rooms" ? "Salons actifs" : dialog === "settings" ? "Réglages" : dialog === "vlc" ? "VLC direct" : "Créer un salon"}</h2>
-          {dialog === "invite" ? <>
+          <button type="button" className="icon-btn close-dialog" aria-label="Fermer" disabled={busy || savingSelection} onClick={() => { setDialog(null); joinNotice.current = false; }}><X size={20}/></button>
+          <div className="empty-icon">{dialog === "filters" ? <SlidersHorizontal size={22}/> : dialog === "invite" ? <Link2 size={24}/> : dialog === "join" ? <LogIn size={24}/> : dialog === "playlist" ? <ListMusic size={24}/> : dialog === "rooms" ? <Users size={24}/> : dialog === "settings" ? <Settings2 size={24}/> : <Clapperboard size={24}/>}</div>
+          <h2 id="dialog-heading">{dialog === "filters" ? "Tri et filtres" : dialog === "invite" ? "Inviter au salon" : dialog === "join" ? "Rejoindre un salon" : dialog === "playlist" ? "Importer une playlist" : dialog === "rooms" ? "Salons actifs" : dialog === "settings" ? "Réglages" : dialog === "vlc" ? "VLC direct" : "Créer un salon"}</h2>
+          {dialog === "filters" ? <PlaylistFilters clips={allClips} settings={settings} canControl={canControl}
+            saving={savingSelection} save={saveSelection} error={dialogError}/> : dialog === "invite" ? <>
             <p>Partage ce lien avec les personnes qui ont accès au site.</p>
             <label htmlFor="share-url">Lien d’invitation</label>
             <div className="add-row"><input id="share-url" readOnly value={shareUrl} onFocus={(event) => event.currentTarget.select()}/><button type="button" className="button primary" onClick={copyInvite}>{copied ? <Check size={18}/> : <Copy size={18}/>} {copied ? "Copié" : "Copier"}</button></div>

@@ -1,3 +1,4 @@
+import type { PlaylistSettings } from "./playlist";
 import type { DirectAudio } from "./direct-media";
 
 export const clipSources = {
@@ -14,6 +15,9 @@ type TwitchVideo = { kind: "live"; url: string } | { kind: "video"; url: string;
 export type Clip = {
   key: string; id: string; title: string; start: number; by: string; votes: string[];
   source?: ClipSource;
+  channel?: string;
+  addedOrder?: number;
+  played?: boolean;
   file?: { expiresAt: number };
   prime?: StreamingVideo;
   netflix?: StreamingVideo;
@@ -30,6 +34,8 @@ export type Salon = {
   playback: Playback;
   queue: Clip[];
   playlist: Clip[];
+  playlistSettings: PlaylistSettings;
+  unplayedCursor?: string;
   history: Clip[];
   watchedYoutubeIds: string[];
   messages: Conversation[];
@@ -46,6 +52,8 @@ export type Snapshot = {
   canControl: boolean;
   people: { name: string; host: boolean; me: boolean }[];
   voted: string[];
+  playlistKeys: string[];
+  nextPlaylistKey: string | null;
   listed: boolean;
   state: Salon;
 };
@@ -67,6 +75,10 @@ export function needsYoutubeTitle(clip: Clip) {
   return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch && videoId.test(clip.id) &&
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
+export function needsYoutubeMetadata(clip: Clip) {
+  return needsYoutubeTitle(clip) || (!clip.channel && !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch && videoId.test(clip.id));
+}
+
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 export const twitchVideoLimit = 48 * 3600;
 
