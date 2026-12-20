@@ -152,3 +152,120 @@ test("un changement d’épisode exige la bonne plateforme, le salon associé et
   assert.equal((await send(disneyUrl, body, 1)).ok, false);
   assert.equal(calls.length, before);
 });
+
+const update = { action: "install-update" };
+const probe = { action: "assistant-status" };
+const host = "fr.lacommune.maj_test";
+const release = "1.11.0";
+function mockAssistant(t) {
+  const env = {
+    os: "win", permission: true, release, disk: manifest.version, reloads: 0,
+    native: [], checks: [], saved: {},
+  };
+  const savedFetch = globalThis.fetch;
+  const savedChrome = globalThis.chrome;
+  t.after(() => {
+    globalThis.fetch = savedFetch;
+    globalThis.chrome = savedChrome;
+  });
+  globalThis.fetch = async (url, init) => {
+    env.checks.push({ url, init });
+    return Response.json({ version: env.release, url: "https://example.invalid/ignore.zip" });
+  };
+  globalThis.chrome = {
+    ...savedChrome,
+    runtime: {
+      ...savedChrome.runtime,
+      getPlatformInfo: async () => ({ os: env.os }),
+      sendNativeMessage: async (name, message) => {
+        env.native.push({ name, message });
+        if (env.reply) return env.reply();
+        return { ok: true, version: message.action === "status" ? env.disk : env.release };
+      },
+      reload() { env.reloads++; },
+    },
+    permissions: { contains: async query => env.permission && query.permissions[0] === "nativeMessaging" },
+    storage: { local: { get: async () => env.saved, set: async obj => Object.assign(env.saved, obj) } },
+    action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {} },
+  };
+  return env;
+}
+
+test("l’assistant exige le panneau, Windows et l’autorisation facultative sans accepter de paramètres externes", async t => {
+  const env = mockAssistant(t);
+  assert.ok(manifest.optional_permissions.includes("nativeMessaging"));
+  assert.ok(!manifest.permissions.includes("nativeMessaging"));
+  for (const message of [probe, update]) {
+    for (const sender of [primeUrl, netflixUrl, disneyUrl, youtube, popup + "?video=true"]) {
+      assert.equal((await send(sender, message)).ok, false);
+    }
+    assert.equal((await send(popup, message, 1)).ok, false);
+    for (const patch of [{ version: "9.0.0" }, { url: "https://example.invalid/" }, { path: "C:\\autre" }]) {
+      assert.equal((await send(popup, { ...message, ...patch })).ok, false);
+    }
+    env.os = "linux";
+    assert.equal((await send(popup, message)).ok, false);
+    env.os = "win";
+    env.permission = false;
+    assert.equal((await send(popup, message)).ok, false);
+    env.permission = true;
+  }
+  assert.deepEqual(env.native, []);
+  assert.deepEqual(env.checks, []);
+  assert.equal(env.reloads, 0);
+});
+
+test("la vérification distante ne lance rien et le test de l’assistant ne modifie aucun fichier", async t => {
+  const env = mockAssistant(t);
+  assert.equal((await send(popup, { action: "check-update" })).room, release);
+  assert.deepEqual(env.native, []);
+  assert.deepEqual(await send(popup, probe), { ok: true, room: { version: manifest.version } });
+  assert.deepEqual(env.native, [{ name: host, message: { action: "status" } }]);
+  assert.equal(env.checks.length, 1);
+  assert.equal(env.reloads, 0);
+});
+
+test("le worker revérifie la publication et ne lance pas l’installation sur une version égale, antérieure ou invalide", async t => {
+  const env = mockAssistant(t);
+  env.saved["projection-extension-version"] = release;
+  for (const version of [manifest.version, "1.9.9", "2.0.0.1", "3.0.0-beta", "2.65536.0", "2.01.0"]) {
+    env.release = version;
+    const reply = await send(popup, update);
+    if ([manifest.version, "1.9.9"].includes(version)) assert.equal(reply.room.current, true);
+    else assert.equal(reply.ok, false);
+  }
+  assert.deepEqual(env.native, []);
+  assert.equal(env.checks.length, 6);
+  assert.equal(env.reloads, 0);
+});
+
+test("une absence, une erreur ou une version non confirmée de l’assistant laissent l’extension active", async t => {
+  const env = mockAssistant(t);
+  for (const reply of [
+    () => { throw new Error("Host not found"); },
+    () => ({ ok: false, error: "Archive invalide" }),
+    () => ({ ok: true, version: "1.9.0" }),
+    () => ({ ok: true, version: "unexpected" }),
+  ]) {
+    env.reply = reply;
+    assert.equal((await send(popup, update)).ok, false);
+  }
+  assert.equal(env.saved["projection-extension-installed"], undefined);
+  assert.equal(env.reloads, 0);
+});
+
+test("un seul envoi de la version officielle puis rechargement depuis le worker après confirmation", async t => {
+  const env = mockAssistant(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [first, duplicate] = await Promise.all([send(popup, update), send(popup, update)]);
+  assert.deepEqual(first, { ok: true, room: { version: release } });
+  assert.equal(duplicate.ok, false);
+  assert.equal(env.checks.length, 1);
+  assert.equal(env.checks[0].url, "https://projection-commune.emmanuel-galland117.chatgpt.site/api/extension/version");
+  assert.equal(env.checks[0].init.redirect, "error");
+  assert.deepEqual(env.native, [{ name: host, message: { action: "update", version: release } }]);
+  assert.equal(env.saved["projection-extension-installed"], release);
+  assert.equal(env.reloads, 0);
+  t.mock.timers.tick(1000);
+  assert.equal(env.reloads, 1);
+});

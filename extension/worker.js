@@ -1,4 +1,4 @@
-import { extensionSite as site, refreshUpdate, watchUpdates } from "./update-check.js";
+import { extensionSite as site, isReleaseVersion, refreshUpdate, updateReceiptKey, watchUpdates } from "./update-check.js";
 
 watchUpdates();
 
@@ -9,6 +9,51 @@ const clipPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const youtubeOrigins = ["https://www.youtube.com", "https://m.youtube.com"];
 const streamLabels = { prime: "Prime Video", netflix: "Netflix", disney: "Disney+" };
 let streamPresence = { code: "", at: 0 };
+let assistantBusy = false;
+
+async function useAssistant(install) {
+  if (assistantBusy) throw new Error("Une opération est déjà en cours.");
+  assistantBusy = true;
+  let reloading = false;
+  try {
+    if ((await chrome.runtime.getPlatformInfo()).os !== "win") throw new Error("L’assistant nécessite Windows.");
+    if (!await chrome.permissions.contains({ permissions: ["nativeMessaging"] })) {
+      throw new Error("La communication avec l’assistant n’est pas autorisée.");
+    }
+    // The popup requests a single operation. Only our API supplies the target
+    // version. Never pass a browser message, URL, path or room data to Windows.
+    const version = install ? await refreshUpdate() : null;
+    if (install && !version) return { current: true, version: chrome.runtime.getManifest().version };
+    if (install && !isReleaseVersion(version)) throw new Error("Cette version nécessite une installation manuelle.");
+    const request = install ? { action: "update", version } : { action: "status" };
+    const host = "fr.lacommune.maj_" + chrome.runtime.id;
+    let response;
+    try {
+      response = await chrome.runtime.sendNativeMessage(host, request);
+    } catch {
+      throw new Error("Assistant Windows inaccessible. Active-le avec Activer.cmd ou utilise le ZIP manuel.");
+    }
+    if (response?.ok !== true) {
+      const error = typeof response?.error === "string" && response.error.trim().slice(0, 240);
+      throw new Error(error || "L’assistant Windows n’a pas pu terminer l’opération.");
+    }
+    if (!isReleaseVersion(response.version) || install && response.version !== version) {
+      throw new Error("L’assistant n’a pas confirmé la version attendue. Vérifie le dossier de l’extension.");
+    }
+    if (install) {
+      await chrome.storage.local.set({ [updateReceiptKey]: version }).catch(() => {});
+      // The worker outlives the popup. Allow the response to leave before reload.
+      reloading = true;
+      setTimeout(() => {
+        assistantBusy = false;
+        chrome.runtime.reload();
+      }, 450);
+    }
+    return { version: response.version };
+  } finally {
+    if (!reloading) assistantBusy = false;
+  }
+}
 
 function streamProvider(value) {
   try {
@@ -161,6 +206,10 @@ async function handleMessage(message, sender) {
     throw new Error("Commande de l’extension invalide.");
   }
   if (fromPopup && action === "check-update") return refreshUpdate();
+  if (fromPopup && (action === "install-update" || action === "assistant-status")) {
+    if (sender.frameId > 0 || Object.keys(message).length !== 1) throw new Error("Commande de mise à jour invalide.");
+    return useAssistant(action === "install-update");
+  }
   const { [storageKey]: stored } = await chrome.storage.local.get(storageKey);
   const connection = codePattern.test(stored?.code ?? "") && /^[a-f0-9]{32}$/.test(stored?.token ?? "") ? stored : null;
   if (action === "link") {

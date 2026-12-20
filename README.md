@@ -36,7 +36,13 @@ Depuis l’extension **1.6.0**, le badge **Déjà lancée dans ce salon** signal
 
 Les participants peuvent réordonner ou retirer des vidéos depuis le salon et depuis l’extension. Les nouveaux ajouts portent une étiquette **Extension**, **Ajout dans le salon** ou **Playlist YouTube**.
 
-À partir de la version **1.6.1**, un **!** sur l’icône La commune indique qu’une mise à jour est disponible. Depuis la **1.6.2**, cliquer sur le **!** dans le panneau télécharge directement le ZIP. Suis ensuite les étapes d’extraction et de rechargement du [guide d’installation](extension/README.md).
+### Mise à jour en un clic sur Windows
+
+Chaque participant peut [télécharger l’assistant Windows](https://projection-commune.emmanuel-galland117.chatgpt.site/assistant-la-commune-windows.zip), extraire son dossier et ouvrir **Activer.cmd** une fois. Choisis l’extension déjà chargée et confirme. L’assistant installe la dernière version dans le même dossier, y compris si tu utilisais une version antérieure à **1.10.0**. Recharge La commune dans les extensions du navigateur une première fois.
+
+Ensuite, clique sur le **!** du panneau ou sur **Mettre à jour**. Autorise la communication avec l’assistant si le navigateur le demande. Le CMD vérifie le ZIP, sauvegarde les fichiers, applique la mise à jour puis l’extension se recharge. Actualise les onglets du salon et de la vidéo. Les mises à jour restent à ton initiative. Le [guide d’installation](extension/README.md) décrit le mode manuel et la désactivation.
+
+Pour publier une nouvelle version, modifie `extension/manifest.json`, puis exécute `pwsh -File scripts/package-extension.ps1` avant la compilation du site. Inclus les deux ZIP et `public/extension-release.json` dans le même commit. Le programme Windows n’accepte que les fichiers et autorisations prévus dans `windows/LaCommune.cs`. Si leur liste change, mets aussi à jour l’assistant et préviens les utilisateurs de relancer **Activer.cmd**. L’assistant ne se remplace jamais lui-même.
 
 ## Regarder Prime Video, Netflix ou Disney+ ensemble
 

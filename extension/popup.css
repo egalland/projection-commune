@@ -122,9 +122,15 @@ a { color: var(--accent); }
 #status { margin-top: 9px; min-height: 1em; color: var(--muted); font-size: 12px; }
 #status[data-error] { color: #ffb4c8; }
 
-.update { display: grid; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.update { display: grid; gap: 9px; padding: 10px 16px 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .update-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-#update-available { display: grid; justify-items: start; gap: 7px; }
+#update-available, #assistant-windows { display: grid; gap: 7px; }
+#update-available { padding: 10px; background: #202338; border-radius: 8px; }
+#update-available .update-row { justify-content: flex-start; gap: 16px; }
+#update-status { color: #edf5db; overflow-wrap: anywhere; }
+#update-status[data-error] { color: #ffc177; }
+#assistant-windows { border-top: 1px solid var(--border); padding-top: 8px; }
+#assistant-instructions strong { color: #ecedf8; }
 #available-version { color: #ffc177; font-weight: 750; }
-#download-update { font-weight: 700; }
+#download-update, #download-assistant { font-weight: 700; }
 #reload-extension { justify-self: start; }

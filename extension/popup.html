@@ -110,11 +110,21 @@
       <span id="extension-version"></span>
       <button id="check-update" class="quiet" type="button">Vérifier la mise à jour</button>
     </div>
-    <p id="update-status" role="status" hidden></p>
+    <p id="update-status" role="status" aria-live="polite" hidden></p>
     <div id="update-available" hidden>
       <p id="available-version"></p>
-      <a id="download-update" target="_blank" rel="noopener">Télécharger la mise à jour</a>
-      <p>Remplace les fichiers du dossier actuel avec ceux du ZIP. Recharge ensuite l’extension et actualise l’onglet vidéo.</p>
+      <div class="update-row">
+        <button id="install-update" class="primary" type="button" hidden>Mettre à jour</button>
+        <a id="download-update" target="_blank" rel="noopener">Télécharger le ZIP</a>
+      </div>
+      <p id="zip-instructions">Pour une installation manuelle, extrais le ZIP dans le dossier actuel de l’extension puis recharge-la.</p>
+    </div>
+    <div id="assistant-windows" hidden>
+      <div class="update-row">
+        <a id="download-assistant" target="_blank" rel="noopener">Assistant Windows</a>
+        <button id="check-assistant" class="quiet" type="button">Tester l’assistant</button>
+      </div>
+      <p id="assistant-instructions">Pour activer la mise à jour en un clic, extrais le ZIP de l’assistant puis double-clique sur <strong>Activer.cmd</strong>.</p>
     </div>
     <button id="reload-extension" class="quiet" type="button">Recharger après extraction</button>
   </footer>

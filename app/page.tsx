@@ -1220,6 +1220,17 @@ export default function Page() {
                   </div>
                 </div>
                 {room && <RoomSignalSettings/>}
+                <div className="settings-card extension-settings">
+                  <div className="settings-icon"><Puzzle size={21}/></div>
+                  <div>
+                    <b>Extension La commune</b>
+                    <p>Sur Windows, ouvre Activer.cmd une fois pour mettre à jour l’extension en un clic et conserver tes réglages.</p>
+                    <div className="extension-downloads">
+                      <a href="/assistant-la-commune-windows.zip" download>Assistant Windows</a>
+                      <a href="/extension-projection-commune.zip" download>Extension ZIP</a>
+                    </div>
+                  </div>
+                </div>
                 {room && <div className="panel-participants people" aria-label="Participants">
                   <Users size={17} aria-hidden="true"/>
                   {room.people.map((person, index) => <span className="person" key={index}>{person.host && <Crown size={13} aria-label="Hôte"/>}{person.name}{person.me ? " (toi)" : ""}</span>)}

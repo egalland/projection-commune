@@ -1,0 +1,15 @@
+La commune · Mises à jour en un clic sur Windows 10 et 11
+
+1. Extrais tout le ZIP et ouvre Activer.cmd. Aucun droit administrateur n’est nécessaire.
+2. Choisis l’installation de La commune. Si elle n’apparaît pas, indique le dossier déjà chargé dans ton navigateur. Il contient manifest.json.
+3. Confirme par O. L’assistant installe la dernière version. Va sur brave://extensions, chrome://extensions ou edge://extensions et recharge La commune une fois. Actualise les onglets de la vidéo et du salon.
+
+Ensuite, quand le point d’exclamation apparaît dans le panneau La commune, clique dessus ou sur « Mettre à jour ». Accepte l’autorisation de communiquer avec l’assistant Windows si le navigateur la demande. Le CMD met à jour le dossier et l’extension se recharge. Actualise les onglets déjà ouverts.
+
+Garde le dossier de l’extension à sa place. L’association au salon, le pseudo et les réglages restent dans le profil du navigateur. Les utilisateurs d’autres ordinateurs activent chacun leur propre assistant une seule fois.
+
+L’activation recherche localement les chemins des extensions non empaquetées dans les préférences des profils Brave, Chrome et Edge. Elle ne modifie pas ces préférences et ne les transmet pas. Elle compile le code fourni avec .NET Framework et enregistre un hôte de messagerie native pour le compte Windows courant. Aucun service permanent ni tâche planifiée.
+
+L’assistant contacte uniquement le site de La commune pour rechercher la version et télécharger le ZIP. Il vérifie le contenu et l’empreinte SHA-256, puis sauvegarde les fichiers remplacés sous %LOCALAPPDATA%\LaCommune\MisesAJour. Le chemin du dossier et tes réglages ne sont pas envoyés au site.
+
+Pour retirer l’assistant, ouvre Desactiver.cmd et choisis le dossier concerné. Les sauvegardes et l’extension restent sur place. Si tu déplaces l’extension, relance Activer.cmd pour sa nouvelle adresse. Si tu utilises un autre système que Windows, utilise le ZIP manuel.

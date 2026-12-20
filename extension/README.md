@@ -45,6 +45,14 @@ La version 1.7.1 utilise la position du lecteur natif pour réduire les recalage
 
 ## Mettre à jour l’extension
 
-À partir de la version 1.6.1, un **!** signale une nouvelle version sur l’icône de La commune dans le navigateur et en haut de son panneau. Depuis la version 1.6.2, clique sur le **!** du panneau pour télécharger directement le ZIP. L’extension vérifie au démarrage du navigateur, environ chaque heure et à l’ouverture du panneau. La version installée et le bouton **Vérifier la mise à jour** apparaissent en bas.
+Un **!** signale une nouvelle version sur l’icône de La commune et en haut de son panneau. L’extension vérifie la version disponible au démarrage du navigateur, environ chaque heure et à l’ouverture du panneau. Tu décides quand installer la mise à jour.
 
-L’installation non empaquetée se met à jour depuis son dossier local. Clique sur **Télécharger la mise à jour**, puis remplace les fichiers du dossier déjà chargé avec ceux du ZIP. Clique sur **Recharger après extraction** ou sur le bouton de rechargement de La commune dans la page des extensions du navigateur. Actualise ensuite l’onglet vidéo. L’association au salon et le pseudo sont conservés si tu gardes le même dossier.
+**Sur Windows 10 ou 11**, chaque participant peut activer les mises à jour en un clic.
+
+1. Télécharge [l’assistant Windows](https://projection-commune.emmanuel-galland117.chatgpt.site/assistant-la-commune-windows.zip), extrais tout son ZIP et lance **Activer.cmd**. Choisis le dossier de l’extension déjà chargée. Si la détection échoue, indique le dossier qui contient son fichier `manifest.json`.
+2. Confirme par **O**. L’assistant installe la dernière version. Recharge La commune une fois sur `brave://extensions`, `chrome://extensions` ou `edge://extensions`. Dans le panneau, **Tester l’assistant** permet de vérifier la connexion. Accepte l’autorisation facultative de communiquer avec une application native.
+3. À la prochaine mise à jour, clique sur le **!** dans le panneau ou sur **Mettre à jour**. Le CMD s’ouvre et l’extension se recharge après confirmation de la version installée. Actualise les onglets du salon et de la vidéo.
+
+Le dossier reste en place pour conserver le pseudo, l’association et les réglages. L’assistant lit les chemins locaux des extensions pendant son installation. Il est lié à l’identifiant du dossier sélectionné et ne reçoit ni ton pseudo ni le code du salon. Il conserve les sauvegardes sous `%LOCALAPPDATA%\LaCommune\MisesAJour`. Pour le retirer, lance **Desactiver.cmd** dans le dossier extrait de l’assistant.
+
+**Sur les autres systèmes ou sans assistant**, choisis **Télécharger le ZIP**, extrais son contenu dans le dossier de l’extension déjà chargée et clique sur **Recharger après extraction**. Actualise ensuite les onglets de La commune et du service vidéo.

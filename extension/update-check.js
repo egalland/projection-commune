@@ -1,5 +1,6 @@
 export const extensionSite = "https://projection-commune.emmanuel-galland117.chatgpt.site";
 export const updateStorageKey = "projection-extension-version";
+export const updateReceiptKey = "projection-extension-installed";
 const updateAlarm = "projection-extension-update";
 const manifest = chrome.runtime.getManifest();
 const installedParts = manifest.version.split(".").map(Number);
@@ -22,6 +23,10 @@ export function availableVersion(version) {
   return null;
 }
 
+export function isReleaseVersion(version) {
+  return versionParts(version)?.length === 3;
+}
+
 export async function savedAvailableVersion() {
   const values = await chrome.storage.local.get(updateStorageKey);
   return availableVersion(values[updateStorageKey]);
@@ -39,7 +44,7 @@ async function setUpdateBadge(version) {
 
 async function fetchUpdate() {
   const response = await fetch(`${extensionSite}/api/extension/version`, {
-    cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(6000),
+    cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error("Vérification de la mise à jour indisponible.");
   const { version } = await response.json();
