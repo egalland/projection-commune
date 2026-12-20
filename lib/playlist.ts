@@ -14,7 +14,7 @@ export const playlistSorts = {
 
 export const platforms = {
   youtube: "YouTube", twitch: "Twitch", prime: "Prime Video",
-  netflix: "Netflix", file: "Fichier partagé", direct: "VLC direct",
+  netflix: "Netflix", disney: "Disney+", file: "Fichier partagé", direct: "VLC direct",
 } as const;
 export type PlaylistSettings = {
   sort: keyof typeof playlistSorts;
@@ -37,6 +37,7 @@ export function clipPlatform(clip: Clip): keyof typeof platforms {
   if (clip.twitch) return "twitch";
   if (clip.prime) return "prime";
   if (clip.netflix) return "netflix";
+  if (clip.disney) return "disney";
   if (clip.file) return "file";
   if (clip.direct) return "direct";
   return "youtube";

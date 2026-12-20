@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { members, rooms } from "@/db/schema";
 import { directoryLifetime, presenceWindow, type ActiveRoom } from "./room-signals";
 import { defaultSettings, filterPlaylist, orderedPlaylist, platforms, playlistSorts, sameSettings, type PlaylistSettings } from "./playlist";
-import { availableRates, clipSources, clipStream, fileRates, needsYoutubeMetadata, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
+import { availableRates, clipSources, clipStream, disneyLink, fileRates, needsYoutubeMetadata, needsYoutubeTitle, netflixLink, nextPlaylistClip, playlistLimit, positionAt,
   primeVideoLink, reactions, streamingFallbackTitle, streamingLabels, twitchLink, twitchVideoLimit, videoId, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Salon, type Snapshot, type StreamingProvider } from "./projection";
 
@@ -67,7 +67,7 @@ async function roomRow(code: string) {
 }
 
 function youtubeClip(clip: Clip) {
-  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch;
+  return !clip.file && !clip.direct && !clipStream(clip) && !clip.twitch;
 }
 
 function rememberPlayback(state: Salon) {
@@ -120,8 +120,8 @@ function canControlPlayback(state: Salon, host: boolean) {
 }
 
 function streamingAction(action: unknown): StreamingProvider | undefined {
-  const provider = typeof action === "string" ? /^(prime|netflix)-(?:add|playback|info)$/.exec(action)?.[1] : undefined;
-  return provider === "prime" || provider === "netflix" ? provider : undefined;
+  const provider = typeof action === "string" ? /^(prime|netflix|disney)-(?:add|episode|playback|info)$/.exec(action)?.[1] : undefined;
+  return provider === "prime" || provider === "netflix" || provider === "disney" ? provider : undefined;
 }
 
 function updateClip(state: Salon, key: string, updates: Partial<Clip>) {
@@ -261,8 +261,8 @@ async function clipFor(input: unknown, name: string, action: unknown, titleInput
   const provider = streamingAction(action);
   const twitchExtension = action === "twitch-add";
   if (typeof input === "string" && action !== "playlist-add" && !twitchExtension) {
-    const parsers = { prime: primeVideoLink, netflix: netflixLink };
-    for (const service of provider ? [provider] : ["prime", "netflix"] as const) {
+    const parsers = { prime: primeVideoLink, netflix: netflixLink, disney: disneyLink };
+    for (const service of provider ? [provider] : ["prime", "netflix", "disney"] as const) {
       const link = parsers[service](input);
       if (link) return {
         id: link.id, [service]: { url: link.url }, start: 0, key: crypto.randomUUID(), by: name, votes: [],
@@ -280,7 +280,7 @@ async function clipFor(input: unknown, name: string, action: unknown, titleInput
       || (twitch.twitch.kind === "live" ? `Twitch · ${twitch.id}` : `Rediffusion Twitch · ${twitch.id}`),
   };
   const video = typeof input === "string" ? videoLink(input) : null;
-  if (!video) throw new RequestError(400, "Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
+  if (!video) throw new RequestError(400, "Colle un lien YouTube, Twitch, Prime Video, Netflix ou Disney+.");
   const metadata = await getYoutubeMetadata(video.id);
   const title = metadata.title || action === "playlist-add" && label(titleInput, 160) || youtubeFallbackTitle(video.id);
   const channel = metadata.channel || action === "playlist-add" && label(channelInput, 120) || undefined;
@@ -297,6 +297,10 @@ function loadClip(state: Salon, clip: Clip | null, now: number, playing: boolean
     state.history = [previous, ...state.history.filter((entry) => entry.key !== previous.key)].slice(0, 24);
   }
   delete state.unplayedCursor;
+  const service = clipStream(clip)?.provider;
+  state.streamSession = service ? {
+    started: now, previousKey: state.current?.[service] ? state.current.key : undefined,
+  } : undefined;
   state.current = clip;
   const twitchVod = clip?.twitch?.kind === "video";
   state.rates = clip?.file || clip?.direct || twitchVod ? fileRates : [1];
@@ -313,7 +317,8 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
   const twitchVod = state.current?.twitch?.kind === "video" ? state.current.twitch : null;
   const positionLimit = twitchVod ? twitchVod.duration ?? twitchVideoLimit : stream?.duration ?? 43200;
   const canControl = canControlPlayback(state, host);
-  const requiresControl = ["playback", "prime-playback", "netflix-playback", "rate", "next", "take", "move", "reorder", "playlist-settings", "remove", "playlist-remove", "end"].includes(String(input.action));
+  const requiresControl = ["playback", "rate", "next", "take", "move", "reorder", "playlist-settings", "remove", "playlist-remove", "end"].includes(String(input.action))
+    || provider && (input.action === `${provider}-playback` || input.action === `${provider}-episode`);
   if (requiresControl && !canControl) throw new RequestError(403, "Seul l’hôte pilote la lecture.");
   const key = input.action === "playlist-remove"
     ? state.playlist.find((entry) => youtubeClip(entry) && entry.id === input.video)?.key
@@ -361,9 +366,48 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       rememberClips([clip]);
       state.queue.push(clip);
       break;
+    case "prime-episode":
+    case "netflix-episode":
+    case "disney-episode": {
+      // Rechecked on every optimistic write retry, including concurrent native "next" clicks.
+      if (!provider || !state.current || stream?.provider !== provider || key !== state.current.key
+        || input.started !== state.streamSession?.started) return false;
+      let candidate = clip;
+      if (provider === "prime" && input.manual === true) {
+        const fresh = crypto.randomUUID();
+        candidate = { key: fresh, id: `manual-${fresh}`, title: label(input.title, 160) || "Épisode Prime Video",
+          by: name, start: 0, votes: [], prime: { manual: true, url: "https://www.primevideo.com/" } };
+      }
+      if (!candidate || !candidate[provider]) throw new RequestError(400, "Lien de lecture manquant.");
+      const { id } = candidate;
+      const target = candidate[provider].url;
+      if (provider === "netflix" && !target.startsWith("https://www.netflix.com/watch/") ||
+          provider === "disney" && !target.startsWith("https://www.disneyplus.com/play/")) {
+        throw new RequestError(400, "Ouvre le lecteur de l’épisode avant de le partager.");
+      }
+      const existing = state.playlist.find(entry => entry[provider] && entry.id === id);
+      if (existing?.key === key) return false;
+      if (existing) {
+        // Preserve votes, ordering, duration and attribution when the episode was already queued.
+        const media = { ...existing[provider], url: target };
+        updateClip(state, existing.key, { [provider]: media });
+        state.queue = state.queue.filter(entry => entry.key !== existing.key);
+        candidate = { ...existing, [provider]: media };
+      } else {
+        candidate.source = "extension";
+        rememberClips([candidate]);
+      }
+      loadClip(state, candidate, now, false);
+      const duration = candidate[provider]?.duration ?? 43200;
+      state.playback.position = typeof input.position === "number" && Number.isFinite(input.position)
+        ? Math.max(0, Math.min(input.position, duration)) : 0;
+      state.playback.playing = input.playing === true;
+      break;
+    }
     case "add-file":
     case "prime-add":
     case "netflix-add":
+    case "disney-add":
     case "add": {
       if (!clip || (youtubeClip(clip) && containsVideo(clip.id))) return false;
       if (clip.twitch && containsTwitch(clip)) return false;
@@ -373,10 +417,12 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       if (addedStream) {
         const existing = state.playlist.find((entry) => entry[addedStream.provider] && entry.id === clip.id);
         if (existing) {
-          const watch = clip.netflix?.url;
-          const upgraded = watch && watch.startsWith("https://www.netflix.com/watch/") && existing.netflix?.url.startsWith("https://www.netflix.com/title/");
-          const selected = upgraded ? { ...existing, netflix: { ...existing.netflix, url: watch } } : existing;
-          if (upgraded) updateClip(state, existing.key, { netflix: selected.netflix });
+          const service = addedStream.provider;
+          const upgraded = service === "netflix" && addedStream.url.includes("/watch/") && existing.netflix?.url.includes("/title/")
+            || service === "disney" && addedStream.url.includes("/play/") && existing.disney?.url.includes("/browse/");
+          const media = { ...existing[service], url: addedStream.url };
+          const selected = upgraded ? { ...existing, [service]: media } : existing;
+          if (upgraded) updateClip(state, existing.key, { [service]: media });
           if (activate && state.current?.key !== existing.key) {
             state.queue = state.queue.filter((entry) => entry.key !== existing.key);
             loadClip(state, selected, now, false);
@@ -466,14 +512,16 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       return changed;
     }
     case "prime-info":
+    case "disney-info":
     case "netflix-info": {
       const current = state.current;
-      if (!current || !provider || stream?.provider !== provider || current.key !== input.key) return false;
+      if (!current || !provider || stream?.provider !== provider || current.key !== input.key ||
+        input.started !== undefined && input.started !== state.streamSession?.started) return false;
       const duration = typeof input.duration === "number" && Number.isFinite(input.duration) && input.duration >= 0.001 && input.duration <= 43200
         ? Math.round(input.duration * 1000) / 1000 : stream.duration;
       const title = current.title === streamingFallbackTitle(provider, current.id) ? label(input.title, 160) || current.title : current.title;
       if (duration === stream.duration && title === current.title) return false;
-      updateClip(state, current.key, { [provider]: { url: stream.url, duration }, title });
+      updateClip(state, current.key, { [provider]: { ...current[provider], duration }, title });
       return true;
     }
     case "twitch-info": {
@@ -494,6 +542,7 @@ function apply(state: Salon, input: Record<string, unknown>, token: string, name
       break;
     }
     case "prime-playback":
+    case "disney-playback":
     case "netflix-playback":
     case "playback":
       if (!state.current || state.current.key !== input.key) return false;
@@ -638,7 +687,8 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     await db.update(rooms).set({ listed: input.listed, version: sql`${rooms.version} + 1`, activeAt: now }).where(eq(rooms.code, code));
     return getRoom(code, token);
   }
-  const clip = input.action === "add" || input.action === "playlist-add" || input.action === "twitch-add" || provider && input.action === `${provider}-add`
+  const episode = provider && input.action === `${provider}-episode` && !(provider === "prime" && input.manual === true);
+  const clip = input.action === "add" || input.action === "playlist-add" || input.action === "twitch-add" || episode || provider && input.action === `${provider}-add`
     ? await clipFor(input.url, own.name, input.action, input.title, input.channel)
     : input.action === "add-file" && file && !Array.isArray(file) ? { ...file, by: own.name } : undefined;
   if (input.action === "add-file" && !clip) throw new RequestError(400, "Aucun fichier transmis.");
@@ -663,7 +713,7 @@ export async function updateRoom(code: string, token: string, input: Record<stri
     const now = Date.now();
     const write = await db.update(rooms).set({
       version, state: JSON.stringify(state), updatedAt: now,
-      ...(!["video-info", "prime-info", "netflix-info", "twitch-info", "playlist-titles"].includes(String(input.action))
+      ...(!["video-info", "prime-info", "netflix-info", "disney-info", "twitch-info", "playlist-titles"].includes(String(input.action))
         ? { activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` } : {}),
     })
       .where(and(eq(rooms.code, code), eq(rooms.version, latest.version))).returning({ version: rooms.version }).get();

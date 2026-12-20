@@ -52,6 +52,9 @@
 .projection-prime[data-compact] .projection-prime-toggle:hover,
 .projection-prime[data-compact] .projection-prime-toggle[aria-expanded="true"] { background: #dafa86; color: #17200d; }
 .projection-prime[data-compact][data-sync] .projection-prime-toggle { border-color: #9ab65e; }
+.projection-prime[data-compact][data-attention] .projection-prime-toggle { background: #ffe5a0; color: #271b00; }
+.projection-prime[data-compact][data-attention] .projection-prime-drawer { border-color: #ffe5a0; }
+.projection-prime-status { overflow-wrap: anywhere; }
 .projection-prime-drawer {
   position: absolute;
   right: 0;

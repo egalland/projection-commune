@@ -281,3 +281,134 @@ test("aucun ajout hors sélection n’occupe le lecteur vide", async () => {
   assert.equal(hydrated.nextPlaylistKey, hydrated.playlistKeys[0]);
   assert.equal((await send({ action: "next" })).state.current.id, one);
 });
+
+const prime1 = "https://www.primevideo.com/detail/0TAPPIZDTWUZORUA92KX2Q54V2?autoplay=1";
+const prime2 = "https://www.primevideo.com/detail/0PEP5AXHPGRPE7VB0LKEI406UY?autoplay=1";
+
+function episode({ state }, action, fields) {
+  return { action, key: state.current.key, started: state.streamSession.started, ...fields };
+}
+
+test("Prime Video passe à l’épisode déjà en file une seule fois et isole les commandes de l’ancien lecteur", async () => {
+  const { send, read } = await room([]);
+  const initial = await send({ action: "prime-add", url: prime1, title: "Épisode 1" });
+  const key = initial.state.current.key;
+  await send({ action: "prime-playback", key, position: 2200, playing: true }, addon);
+  const queued = await send({ action: "add", url: prime2, title: "Épisode 2" });
+  const target = queued.state.queue[0];
+  const before = await send({ action: "vote", key: target.key }, addon);
+  const change = episode(before, "prime-episode", { url: prime2 + "&ref=next", position: 2, playing: true });
+  const [a, b] = await Promise.all([send(change), send(change, addon)]);
+  assert.equal(a.version, before.version + 1);
+  assert.equal(b.version, a.version);
+  const current = await read(addon);
+  assert.equal(current.state.current.key, target.key);
+  assert.equal(current.state.current.by, target.by);
+  assert.equal(current.state.current.prime.url, prime2);
+  assert.deepEqual(current.voted, [target.key]);
+  assert.deepEqual(current.playlistKeys, [key, target.key]);
+  assert.equal(current.state.queue.length, 0);
+  assert.equal(current.state.history[0].key, key);
+  assert.equal(current.state.streamSession.previousKey, key);
+  assert.equal(current.state.playback.position, 2);
+  assert.equal(current.state.playback.playing, true);
+  for (const late of [
+    { action: "prime-playback", key, position: 2201, playing: false },
+    { action: "prime-info", key, duration: 3600 },
+    { action: "end", key, changed: before.state.playback.changed },
+    episode(current, "prime-episode", { url: prime2, position: 0 }),
+  ]) assert.equal((await send(late)).version, current.version);
+  const seek = await send({ action: "prime-playback", key: target.key, position: 90, playing: false }, addon);
+  assert.equal(seek.state.playback.position, 90);
+  assert.equal(seek.state.playback.playing, false);
+  const back = await send(episode(seek, "prime-episode", { url: prime1 }));
+  assert.equal(back.state.current.key, key);
+  assert.ok(back.state.streamSession.started > change.started);
+  assert.equal((await send(change, addon)).version, back.version);
+  const oldSeek = { action: "prime-playback", key, base: before.state.playback.changed, position: 2300 };
+  assert.equal((await send(oldSeek, addon)).version, back.version);
+  const oldInfo = { action: "prime-info", key, started: change.started, duration: 3600 };
+  assert.equal((await send(oldInfo, addon)).version, back.version);
+  assert.equal((await read()).state.playback.position, 0);
+});
+
+test("Prime Video crée une seule entrée manuelle sans réutiliser le lien de l’épisode précédent", async () => {
+  const { send, read } = await room([]);
+  const start = await send({ action: "prime-add", url: prime1 });
+  const change = episode(start, "prime-episode", { manual: true, title: "Épisode 2", position: 5, playing: true });
+  await Promise.all([send(change), send(change, addon)]);
+  const current = await read();
+  assert.equal(current.state.playlist.length, 2);
+  assert.equal(current.state.current.title, "Épisode 2");
+  assert.notEqual(current.state.current.id, start.state.current.id);
+  assert.equal(current.state.current.prime.url, "https://www.primevideo.com/");
+  assert.equal(current.state.current.prime.manual, true);
+  assert.equal(current.state.playback.position, 5);
+  const key = current.state.current.key;
+  const info = await send({ action: "prime-info", key, duration: 3000 }, addon);
+  assert.equal(info.state.current.prime.manual, true);
+  assert.equal(info.state.current.prime.duration, 3000);
+  const known = await send(episode(info, "prime-episode", { url: prime2 }));
+  assert.equal(known.state.current.prime.url, prime2);
+  assert.equal(known.state.streamSession.previousKey, key);
+  assert.ok(!known.state.current.prime.manual);
+});
+
+test("Netflix sélectionne le lien de lecture, refuse une fiche et ignore les commandes d’une autre plateforme", async () => {
+  const { send, read } = await room([]);
+  const start = await send({ action: "netflix-add", url: "https://www.netflix.com/watch/81234567" });
+  const details = episode(start, "netflix-episode", { url: "https://www.netflix.com/title/81234568" });
+  await assert.rejects(send(details), { status: 400 });
+  const wrongService = episode(start, "prime-episode", { url: prime2 });
+  assert.equal((await send(wrongService)).version, start.version);
+  const change = { ...details, url: "https://www.netflix.com/fr/watch/81234568?trackId=test", playing: true };
+  const next = await send(change, addon);
+  assert.equal(next.state.current.netflix.url, "https://www.netflix.com/watch/81234568");
+  assert.equal(next.state.playlist.length, 2);
+  assert.equal(next.state.streamSession.previousKey, start.state.current.key);
+  assert.equal((await read()).state.playback.playing, true);
+});
+
+test("Disney+ remplace une fiche par le lien de lecture, suit le changement d’épisode et conserve les filtres", async () => {
+  const { send, read } = await room([one]);
+  const origin = "https://www.disneyplus.com";
+  const id = "5bfa1910-80b3-4ef5-a213-74b922caebbb";
+  const nextId = "5bfa1910-80b3-4ef5-a213-74b922caebbc";
+  const details = await send({ action: "add", url: origin + "/fr-fr/browse/entity-" + id + "?ref=test" });
+  assert.equal(details.state.current.disney.url, origin + "/browse/entity-" + id);
+  const play = await send({ action: "disney-add", url: origin + "/play/" + id + "#lang" }, addon);
+  const key = details.state.current.key;
+  assert.equal(play.state.current.key, key);
+  assert.equal(play.state.current.disney.url, origin + "/play/" + id);
+  assert.equal(play.state.playlist.length, 2);
+  await send(settings({ platform: "disney" }));
+  assert.deepEqual(visible(await read(addon)), [id]);
+  const info = await send({ action: "disney-info", key, duration: 1500, title: "Épisode 1" }, addon);
+  assert.equal(info.state.current.title, "Épisode 1");
+  const playing = await send({ action: "disney-playback", key, position: 680, playing: true }, addon);
+  assert.equal(playing.state.playback.position, 680);
+  const change = episode(playing, "disney-episode", { playing: false, position: 0 });
+  await assert.rejects(send({ ...change, url: origin + "/browse/entity-" + nextId }), { status: 400 });
+  const next = await send({ ...change, url: origin + "/fr/video/" + nextId.toUpperCase() + "?lang=fr" }, addon);
+  assert.equal(next.state.current.disney.url, origin + "/play/" + nextId);
+  assert.equal(next.state.streamSession.previousKey, key);
+  assert.equal(next.state.playback.position, 0);
+  assert.equal(next.state.playback.playing, false);
+  assert.deepEqual(visible(next), [id, nextId]);
+  assert.deepEqual(next.state.watchedYoutubeIds, []);
+  assert.deepEqual(visible(await send(settings({ platform: "youtube" }))), [one]);
+});
+
+test("Disney+ refuse les domaines, protocoles et liens de lecture invalides sans modifier le salon", async () => {
+  const { send, read } = await room([]);
+  const path = "/play/5bfa1910-80b3-4ef5-a213-74b922caebbb";
+  const start = await send({ action: "disney-add", url: "https://disneyplus.com" + path });
+  const change = episode(start, "disney-episode", {});
+  for (const url of [
+    "https://disneyplus.com.example.org" + path, "http://www.disneyplus.com" + path,
+    "https://user@disneyplus.com" + path, "https://disneyplus.com:444" + path,
+    "https://www.disneyplus.com/play/invalid", "https://www.disneyplus.com" + path + "/extra", prime1,
+  ]) await assert.rejects(send({ ...change, url }), { status: 400 });
+  await assert.rejects(send({ ...change, manual: true }), { status: 400 });
+  assert.equal((await read()).version, start.version);
+});

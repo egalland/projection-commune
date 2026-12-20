@@ -7,7 +7,7 @@ Regardez la même vidéo à plusieurs dans un salon. Les participants partagent 
 ## Créer un salon
 
 1. Crée un salon et partage son lien d’invitation.
-2. Ajoute un lien YouTube, Twitch, Prime Video ou Netflix, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
+2. Ajoute un lien YouTube, Twitch, Prime Video, Netflix ou Disney+, ou importe une playlist YouTube. Tu peux aussi lire un fichier vidéo compatible ou partager un film avec VLC direct.
 3. Clique sur le titre ou la miniature d’une vidéo dans la playlist pour la lancer dans le salon. Au clavier, sélectionne la vidéo puis appuie sur Entrée ou Espace. La vidéo en cours est mise en évidence et la suivante se lance dans l’ordre de la liste.
 
 Le volume YouTube se règle pour chacun avec le curseur de son sous le lecteur, également accessible en plein écran. Le mode plein écran garde les commandes et les panneaux de playlist et de discussion à portée de souris. Chacun peut personnaliser les curseurs et les effets. Dans les réglages, **Voir mon style de curseur** affiche pour toi le style intégré ou le PNG choisi. **Partager mon curseur** contrôle sa visibilité pour les autres.
@@ -38,15 +38,19 @@ Les participants peuvent réordonner ou retirer des vidéos depuis le salon et d
 
 À partir de la version **1.6.1**, un **!** sur l’icône La commune indique qu’une mise à jour est disponible. Depuis la **1.6.2**, cliquer sur le **!** dans le panneau télécharge directement le ZIP. Suis ensuite les étapes d’extraction et de rechargement du [guide d’installation](extension/README.md).
 
-## Regarder Prime Video ou Netflix ensemble
+## Regarder Prime Video, Netflix ou Disney+ ensemble
 
-1. Installez l’extension La commune **1.5.0** ou une version plus récente dans vos navigateurs et associez-la au même salon.
-2. Sur Prime Video ou Netflix, clique sur **Ajouter au salon**, ou colle le lien du titre dans le salon. Pour une série Netflix, lance l’épisode voulu et ajoute le lien de sa page de lecture. Si un autre titre est en cours, sélectionne le bon film ou épisode dans la playlist.
-3. Chacun ouvre le titre depuis le salon et lance la lecture sur Prime Video ou Netflix. L’extension synchronise lecture, pause et position dès que les lecteurs sont prêts. Vous pouvez aussi utiliser les commandes du salon et y garder la discussion ouverte.
+1. Installez tous l’extension **1.9.0** ou une version plus récente. Rechargez l’extension et les onglets du salon et du service vidéo, puis associez vos navigateurs au même salon.
+2. Lance l’épisode voulu et clique sur **LC** puis **Ajouter au salon**. Tu peux aussi coller son lien de lecture dans le salon. Sur Netflix, utilise une adresse contenant `/watch/` et sur Disney+ une adresse contenant `/play/`. Sélectionne le titre dans la playlist.
+3. Chacun ouvre le titre depuis le salon. Si le navigateur bloque le démarrage automatique, clique sur **Lancer la lecture synchronisée** dans **LC**. Lecture, pause et déplacements sont communs.
 
 Chaque participant doit avoir accès au titre. Le service de streaming assure la diffusion et gère le son et les sous-titres de chacun.
 
-Sur Prime Video et Netflix, clique sur la pastille **LC** pour ajouter le titre affiché ou ouvrir celui sélectionné dans le salon. Le volet se replie au démarrage ou au changement de vidéo. Échap ou un clic à côté le referme aussi.
+### Passer à l’épisode suivant
+
+Utilise **Épisode suivant** dans le lecteur. Quand l’extension identifie le nouvel épisode, le salon le sélectionne ou l’ajoute une seule fois. Les lecteurs déjà synchronisés suivent le nouveau lien. La position de l’ancien épisode reste attachée à celui-ci. Les onglets du catalogue restent en place.
+
+Sur Prime Video, une adresse peut désigner toute la saison. Si **LC** propose de partager l’épisode en cours, vérifie son numéro et clique sur **Partager cet épisode**. Si le lecteur ne fournit aucun lien précis, le suivi se suspend. Une seule personne partage alors le nouvel épisode depuis **LC**. Les autres ouvrent le même épisode sur Prime Video et cliquent sur **Je regarde cet épisode**. Le salon reprend le suivi à la position partagée.
 
 ## Regarder un live ou une rediffusion Twitch
 

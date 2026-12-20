@@ -7,7 +7,7 @@ const codePattern = /^[a-f0-9]{12}$/;
 const videoPattern = /^[A-Za-z0-9_-]{11}$/;
 const clipPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const youtubeOrigins = ["https://www.youtube.com", "https://m.youtube.com"];
-const streamLabels = { prime: "Prime Video", netflix: "Netflix" };
+const streamLabels = { prime: "Prime Video", netflix: "Netflix", disney: "Disney+" };
 let streamPresence = { code: "", at: 0 };
 
 function streamProvider(value) {
@@ -16,6 +16,7 @@ function streamProvider(value) {
     if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
     if (url.hostname === "primevideo.com" || url.hostname === "www.primevideo.com") return "prime";
     if (url.hostname === "netflix.com" || url.hostname === "www.netflix.com") return "netflix";
+    if (url.hostname === "disneyplus.com" || url.hostname === "www.disneyplus.com") return "disney";
   } catch { /* Unsupported URL. */ }
   return null;
 }
@@ -100,8 +101,8 @@ function playlistView(snapshot, connection, popup = true) {
   // The checkmarks on YouTube indicate membership, including clips hidden by filters.
   if (!popup) return {
     ...room,
-    entries: playlist.map(({ id, file, direct, prime, netflix, twitch }) =>
-      ({ id, youtube: !file && !direct && !prime && !netflix && !twitch })),
+    entries: playlist.map(({ id, file, direct, prime, netflix, disney, twitch }) =>
+      ({ id, youtube: !file && !direct && !prime && !netflix && !disney && !twitch })),
   };
   const byKey = new Map(playlist.map((clip) => [clip.key, clip]));
   const selection = Array.isArray(snapshot.playlistKeys)
@@ -113,20 +114,21 @@ function playlistView(snapshot, connection, popup = true) {
     playlistSettings, total: playlist.length, channels: options("channel"), authors: options("by"),
     nextKey: snapshot.nextPlaylistKey,
     outsideSelection: current && !selection.some((clip) => clip.key === current.key) ? current.title : "",
-    entries: selection.map(({ key, title, id, source, file, direct, prime, netflix, twitch, channel, by, played }) => ({
-      key, title, id, channel, by, played, youtube: !file && !direct && !prime && !netflix && !twitch,
-      provider: twitch ? "twitch" : netflix ? "netflix" : prime ? "prime" : undefined,
+    entries: selection.map(({ key, title, id, source, file, direct, prime, netflix, disney, twitch, channel, by, played }) => ({
+      key, title, id, channel, by, played, youtube: !file && !direct && !prime && !netflix && !disney && !twitch,
+      provider: twitch ? "twitch" : netflix ? "netflix" : disney ? "disney" : prime ? "prime" : undefined,
       source: source ?? "salon",
     })),
   };
 }
 
 function streamView(snapshot, provider) {
-  const { current, playback, title, playlist } = snapshot.state;
-  const entry = (clip) => ({ key: clip.key, id: clip.id, title: clip.title, url: clip[provider].url });
+  const { current, playback, title, playlist, streamSession } = snapshot.state;
+  const entry = (clip) => ({ key: clip.key, id: clip.id, title: clip.title, url: clip[provider].url,
+    manual: clip[provider].manual });
   return {
     code: snapshot.code, title, version: snapshot.version, now: snapshot.now, playback,
-    current: current?.[provider] ? entry(current) : null,
+    current: current?.[provider] ? { ...entry(current), ...streamSession } : null,
     entries: playlist.filter((clip) => clip[provider]).map(entry),
   };
 }
@@ -148,7 +150,7 @@ async function addToPlaylist(connection, id, metadata, popup) {
 
 async function handleMessage(message, sender) {
   const action = message?.action;
-  const [, provider, streamAction] = typeof action === "string" ? /^(prime|netflix)-(status|add|control|info)$/.exec(action) ?? [] : [];
+  const [, provider, streamAction] = typeof action === "string" ? /^(prime|netflix|disney)-(status|add|control|info|episode)$/.exec(action) ?? [] : [];
   const fromPopup = sender.url === chrome.runtime.getURL("popup.html");
   const fromYoutube = youtubeOrigins.includes(sender.origin) ||
     (typeof sender.url === "string" && youtubeOrigins.some((origin) => sender.url.startsWith(origin + "/")));
@@ -201,12 +203,22 @@ async function handleMessage(message, sender) {
       return streamView(await withRoom(connection, { action, url: message.url, title: message.title }), provider);
     }
     if (!clipPattern.test(message.key ?? "")) throw new Error(`Sélectionne le titre ${streamLabels[provider]} dans le salon.`);
+    if (streamAction === "episode") {
+      const manual = provider === "prime" && message.manual === true;
+      if (!fromStream || message.code !== connection.code || (!manual && streamProvider(message.url) !== provider)) {
+        throw new Error("Épisode ou salon invalide.");
+      }
+      return streamView(await withRoom(connection, { action, key: message.key, started: message.started,
+        url: manual ? undefined : message.url, title: message.title, manual,
+        position: message.position, playing: message.playing }), provider);
+    }
     if (streamAction === "control") {
       return streamView(await withRoom(connection, { action: `${provider}-playback`, key: message.key,
         base: message.base, position: message.position, playing: message.playing }), provider);
     }
     if (streamAction === "info") {
-      return streamView(await withRoom(connection, { action, key: message.key, duration: message.duration, title: message.title }), provider);
+      return streamView(await withRoom(connection, { action, key: message.key, started: message.started,
+        duration: message.duration, title: message.title }), provider);
     }
   }
   if (action === "set-video" && videoPattern.test(message.video ?? "") && typeof message.present === "boolean") {
@@ -225,7 +237,7 @@ async function handleMessage(message, sender) {
     if (!activeProvider) {
       const page = tab?.id === undefined ? null : await chrome.tabs.sendMessage(tab.id, { action: "twitch-page" }).catch(() => null);
       const vod = twitchVod(tab?.url ?? page?.url);
-      if (!vod) throw new Error("Ouvre une vidéo YouTube, Prime Video ou Netflix, ou une rediffusion Twitch.");
+      if (!vod) throw new Error("Ouvre une vidéo YouTube, Prime Video, Netflix ou Disney+, ou une rediffusion Twitch.");
       const room = await withRoom(connection, { action: "twitch-add", url: vod.url,
         title: page?.id === vod.id ? page.title : undefined, channel: page?.id === vod.id ? page.channel : undefined });
       return playlistView(room, connection);

@@ -6,7 +6,7 @@ import {
   Eye, EyeOff, Maximize, Minimize, RotateCw, Send, Settings2, SkipForward, SlidersHorizontal, ThumbsUp, Trash2, Upload, Users, Volume2, VolumeX, X, TvMinimalPlay,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { clipSources, clipStream, needsYoutubeMetadata, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, twitchVideoLimit, videoLink,
+import { clipSources, clipStream, disneyLink, needsYoutubeMetadata, netflixLink, nextPlaylistClip, playbackRateLabel, playlistLimit, playlistLink, positionAt, primeVideoLink, reactions, timecode, twitchLink, twitchVideoLimit, videoLink,
   youtubeFallbackTitle, youtubeTitleBatch, type Clip, type Snapshot } from "@/lib/projection";
 import { Player, PlaylistPreview, type PlayerHandle, type PlayerReading, type YoutubeSound } from "./player";
 import { PlaylistFilters, PlaylistTools } from "./playlist-controls";
@@ -495,7 +495,7 @@ export default function Page() {
       enter(result);
       entered = true;
       if (playlistLink(url) && joinNotice.current) openDialog("playlist");
-      else if ((videoLink(url) || twitchLink(url) || primeVideoLink(url) || netflixLink(url)) && joinNotice.current) {
+      else if ((videoLink(url) || twitchLink(url) || primeVideoLink(url) || netflixLink(url) || disneyLink(url)) && joinNotice.current) {
         const added = await request(result.snapshot.code, { action: "add", url });
         accept(added);
         setUrl("");
@@ -551,8 +551,8 @@ export default function Page() {
       } else openDialog("playlist");
       return;
     }
-    if (!videoLink(url) && !twitchLink(url) && !primeVideoLink(url) && !netflixLink(url)) {
-      setNotice("Colle un lien YouTube, Twitch, Prime Video ou Netflix.");
+    if (!videoLink(url) && !twitchLink(url) && !primeVideoLink(url) && !netflixLink(url) && !disneyLink(url)) {
+      setNotice("Colle un lien YouTube, Twitch, Prime Video, Netflix ou Disney+.");
       return;
     }
     if (!room) {
@@ -867,10 +867,12 @@ export default function Page() {
                   <div className="stage-grid" aria-hidden="true"/>
                   <div className="stage-content">
                     <strong>{clipLabel(current)}</strong>
-                    <a className="button primary" href={stream.url} target="_blank" rel="noopener noreferrer">
-                      Ouvrir sur {stream.label} <ExternalLink size={16}/>
+                    <a className="button primary" href={stream.manual ? "https://www.primevideo.com/" : stream.url} target="_blank" rel="noopener noreferrer">
+                      {stream.manual ? "Ouvrir Prime Video" : `Ouvrir sur ${stream.label}`} <ExternalLink size={16}/>
                     </a>
-                    <span>Associez l’extension au salon et lancez le même titre sur {stream.label}.</span>
+                    <span>{stream.manual
+                      ? "Choisissez l’épisode sur Prime Video, puis cliquez sur « Je regarde cet épisode » dans le volet LC."
+                      : `Associez l’extension au salon et lancez le même titre sur ${stream.label}.`}</span>
                   </div>
                 </div> : current ? <>
                   {current.file || current.direct
@@ -1018,7 +1020,7 @@ export default function Page() {
             <form id="cinema-add" data-signal-zone="video" className="add-video" onSubmit={addVideo} data-cinema-add-open={cinemaAdd || undefined}>
               <label className="sr-only" htmlFor="video-url">Lien vidéo</label>
               <div className="add-row">
-                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="YouTube, Twitch, Prime Video ou Netflix" maxLength={1024} required/>
+                <input id="video-url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="YouTube, Twitch, Prime Video, Netflix ou Disney+" maxLength={1024} required/>
                 <button type="submit" className="button primary" aria-label={adding ? "Ajout…" : "Ajouter"} disabled={adding}><Plus size={18}/> <span>{adding ? "Ajout…" : "Ajouter"}</span></button>
                 {room && <button type="button" className="button secondary link-action"
                   title="Envoyer un fichier vidéo MP4 ou WebM" aria-label="Envoyer un fichier vidéo"
@@ -1227,8 +1229,8 @@ export default function Page() {
                 <div className="panel-heading"><h2>Historique</h2><span>{history.length}</span></div>
                 {history.length ? <ol className="clip-list">{history.map((clip) => <li className="queue-clip" key={clip.key}>
                   <Thumb clip={clip}/><div className="clip-copy"><b>{clip.title}</b><small>{clip.by}</small></div>
-                  <button className="icon-btn" title="Remettre cette vidéo dans la file" aria-label="Remettre cette vidéo dans la file"
-                    disabled={Boolean(clip.file && clip.file.expiresAt <= Date.now())}
+                  <button className="icon-btn" title={clip.prime?.manual ? "Ouvre cet épisode sur Prime Video et partage-le depuis LC." : "Remettre cette vidéo dans la file"} aria-label="Remettre cette vidéo dans la file"
+                    disabled={Boolean(clip.prime?.manual || clip.file && clip.file.expiresAt <= Date.now())}
                     onClick={() => void send(clip.file || clip.direct ? { action: "replay-file", key: clip.key } :
                       { action: "add", url: clip.twitch?.url ?? clipStream(clip)?.url ?? `https://youtu.be/${clip.id}?t=${clip.start}` })}><Plus size={16}/></button>
                 </li>)}</ol> : <div className="panel-empty"><div className="empty-icon"><Clock3 size={25}/></div><b>La séance commence</b><p>Retrouve ici les vidéos déjà passées.</p></div>}

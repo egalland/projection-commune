@@ -7,9 +7,9 @@ export const clipSources = {
   "youtube-playlist": "Playlist YouTube",
 } as const;
 export type ClipSource = keyof typeof clipSources;
-export const streamingLabels = { prime: "Prime Video", netflix: "Netflix" } as const;
+export const streamingLabels = { prime: "Prime Video", netflix: "Netflix", disney: "Disney+" } as const;
 export type StreamingProvider = keyof typeof streamingLabels;
-type StreamingVideo = { url: string; duration?: number };
+type StreamingVideo = { url: string; duration?: number; manual?: boolean };
 type TwitchVideo = { kind: "live"; url: string } | { kind: "video"; url: string; duration?: number };
 
 export type Clip = {
@@ -21,6 +21,7 @@ export type Clip = {
   file?: { expiresAt: number };
   prime?: StreamingVideo;
   netflix?: StreamingVideo;
+  disney?: StreamingVideo;
   twitch?: TwitchVideo;
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
     subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };
@@ -32,6 +33,7 @@ export type Salon = {
   title: string;
   current: Clip | null;
   playback: Playback;
+  streamSession?: { previousKey?: string; started: number };
   queue: Clip[];
   playlist: Clip[];
   playlistSettings: PlaylistSettings;
@@ -72,11 +74,11 @@ export function youtubeFallbackTitle(id: string) {
 }
 
 export function needsYoutubeTitle(clip: Clip) {
-  return !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch && videoId.test(clip.id) &&
+  return !clip.file && !clip.direct && !clipStream(clip) && !clip.twitch && videoId.test(clip.id) &&
     (!clip.title?.trim() || clip.title === youtubeFallbackTitle(clip.id));
 }
 export function needsYoutubeMetadata(clip: Clip) {
-  return needsYoutubeTitle(clip) || (!clip.channel && !clip.file && !clip.direct && !clip.prime && !clip.netflix && !clip.twitch && videoId.test(clip.id));
+  return needsYoutubeTitle(clip) || (!clip.channel && !clip.file && !clip.direct && !clipStream(clip) && !clip.twitch && videoId.test(clip.id));
 }
 
 export const fileRates = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -115,6 +117,7 @@ export const reactions = ["❤️", "😂", "🔥", "👏", "😮"];
 export function clipStream(clip?: Clip | null): (StreamingVideo & { provider: StreamingProvider; label: string }) | null {
   if (clip?.prime) return { ...clip.prime, provider: "prime", label: streamingLabels.prime };
   if (clip?.netflix) return { ...clip.netflix, provider: "netflix", label: streamingLabels.netflix };
+  if (clip?.disney) return { ...clip.disney, provider: "disney", label: streamingLabels.disney };
   return null;
 }
 
@@ -156,6 +159,22 @@ export function netflixLink(input: string): { id: string; url: string } | null {
     if (!parts) return null;
     const [, route, id] = parts;
     return { id, url: `https://www.netflix.com/${route.toLowerCase()}/${id}` };
+  } catch {
+    return null;
+  }
+}
+
+export function disneyLink(input: string): { id: string; url: string } | null {
+  const clean = input.trim();
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(clean) ? clean : `https://${clean}`);
+    if (url.protocol !== "https:" || url.port || url.username || url.password
+      || !["disneyplus.com", "www.disneyplus.com"].includes(url.hostname)) return null;
+    const parts = /^\/(?:[a-z]{2}(?:[-_][a-z]{2})?\/)?(play\/|video\/|browse\/entity-)([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/?$/i.exec(url.pathname);
+    if (!parts) return null;
+    const id = parts[2].toLowerCase();
+    const route = parts[1].toLowerCase() === "browse/entity-" ? "browse/entity-" : "play/";
+    return { id, url: `https://www.disneyplus.com/${route}${id}` };
   } catch {
     return null;
   }

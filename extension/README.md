@@ -1,6 +1,6 @@
 # Extension La commune
 
-L’extension associe Chrome, Edge ou Brave à un salon La commune pour ajouter des titres YouTube et des rediffusions Twitch, ou synchroniser Prime Video et Netflix.
+L’extension associe Chrome, Edge ou Brave à un salon La commune pour ajouter des titres YouTube et des rediffusions Twitch, ou synchroniser Prime Video, Netflix et Disney+.
 
 1. Décompresse l’archive. Dans les extensions du navigateur, active **Mode développeur**. Sur Chrome, la page s’appelle `chrome://extensions`. Sur Edge, utilise `edge://extensions`. Sur Brave, utilise `brave://extensions`.
 2. Clique sur **Charger l’extension non empaquetée** et sélectionne le dossier contenant `manifest.json`.
@@ -23,13 +23,17 @@ La sélection et l’ordre sont partagés avec les participants. Le lecteur cont
 
 Si l’hôte se réserve les commandes, les autres participants peuvent consulter les réglages. Si quelqu’un les modifie pendant ta saisie, clique sur **Actualiser** pour récupérer les réglages du salon avant de refaire ton choix.
 
-## Prime Video et Netflix
+## Prime Video, Netflix et Disney+
 
-Chaque participant associe son extension au même salon. Sur Prime Video ou Netflix, clique sur **Ajouter au salon**. Tu peux aussi coller le lien du titre dans La commune. Pour une série Netflix, utilise le lien de lecture de l’épisode voulu. Sélectionne le titre dans la playlist, puis ouvre-le depuis le salon sur chaque navigateur.
+Chaque participant installe la version **1.9.0** ou une version plus récente, autorise l’accès au service vidéo et associe son extension au même salon. Lance la vidéo voulue, ouvre **LC** puis clique sur **Ajouter au salon**. Tu peux aussi coller le lien de lecture de l’épisode dans La commune. Sélectionne le titre dans la playlist, puis ouvre-le depuis le salon sur chaque navigateur.
 
 Chacun lance le même titre depuis sa propre session. L’extension synchronise la lecture, la pause et la position avec le salon. Le lecteur du service conserve ses commandes de volume, de pistes audio et de sous-titres. Le chat reste disponible dans l’onglet La commune.
 
-Sur Prime Video et Netflix, clique sur la pastille **LC** pour retrouver **Ajouter au salon**. Le volet propose aussi **Ouvrir le titre du salon** pour rejoindre le film ou l’épisode sélectionné. Il se replie au démarrage ou au changement de vidéo. Échap ou un clic à côté le referme aussi.
+Clique sur **Épisode suivant** dans le lecteur. Dès que l’épisode est identifié, le salon le sélectionne et les lecteurs déjà synchronisés ouvrent son lien. Si une page a été entièrement rechargée ou si le salon affiche encore la saison, ouvre **LC** puis **Partager cet épisode** depuis le nouveau lecteur.
+
+Sur Prime Video, si le lien d’épisode reste introuvable, le volet signale que le suivi est suspendu. Une personne clique sur **Partager cet épisode**. Les autres choisissent le même épisode puis cliquent sur **Je regarde cet épisode** pour reprendre à la position commune. Cette confirmation manuelle permet de garder le suivi lorsque l’adresse de la saison ne change pas.
+
+Le volet propose aussi **Ouvrir le titre du salon** quand un lien est disponible. La synchronisation attend la fin des publicités détectées. Si le navigateur bloque le démarrage automatique, clique sur **Lancer la lecture synchronisée**. Échap ou un clic à côté referme le volet.
 
 ## Rediffusions Twitch
 
