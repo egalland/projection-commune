@@ -21,7 +21,7 @@ type MediaDraft = VideoDraft | ImageDraft;
 type MediaOptions = { muted: boolean; loop: boolean; caption: string; tiltX: number; tiltY: number; lifetime: string; opacity: number };
 type MediaPatch = Partial<MediaOptions>;
 type KeptStorageStatus = "load" | "saving" | "saved" | "save" | "remove" | null;
-export type BoardQuickImage = { code: string; label: string; sendAt(clientX: number, clientY: number): void };
+export type BoardQuickImage = { code: string; label: string; file?: File; sendAt(clientX: number, clientY: number): void };
 export type BoardQuickVideo = BoardQuickImage & { muted: boolean };
 type Transformable = Visual | MediaDraft;
 const tiltHandles = [
@@ -536,7 +536,7 @@ export function RoomBoard({ code, getToken, anchor, open, onOpen, onClose, onQui
       sendAt: (clientX, clientY) => quickSend.current?.(clientX, clientY) } : null);
   }, [code, quickVideoFile, onQuickVideoChange]);
   useEffect(() => {
-    onQuickImageChange?.(quickImageFile ? { code, label: quickImageFile.file.name,
+    onQuickImageChange?.(quickImageFile ? { code, label: quickImageFile.file.name, file: quickImageFile.file,
       sendAt: (clientX, clientY) => quickImageSend.current?.(clientX, clientY) } : null);
   }, [code, quickImageFile, onQuickImageChange]);
   useEffect(() => () => onQuickVideoChange?.(null), [onQuickVideoChange]);

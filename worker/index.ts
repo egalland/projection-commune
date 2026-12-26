@@ -3,11 +3,12 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 import { cleanFilms } from "../lib/room-media";
 import { cleanBoardAssets } from "../lib/room-board-assets";
+import { cleanEffectImages } from "../lib/effect-image-server";
 
 const worker = {
   fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
     if (request.method === "GET" && new URL(request.url).pathname.startsWith("/api/rooms")) {
-      ctx.waitUntil(Promise.all([cleanFilms(), cleanBoardAssets()]));
+      ctx.waitUntil(Promise.all([cleanFilms(), cleanBoardAssets(), cleanEffectImages()]));
     }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and

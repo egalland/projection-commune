@@ -25,7 +25,9 @@ export const roomEffects = {
   supernova: { label: "Supernova", icon: "✴", color: "#fff2af" },
 } as const;
 export type EffectKind = keyof typeof roomEffects;
-export type RoomEffect = SignalPoint & { id: string; kind: EffectKind; kinds?: EffectKind[]; at: number };
+export type RoomEffect = SignalPoint & {
+  id: string; kind: EffectKind; kinds?: EffectKind[]; at: number; copies?: number; image?: string;
+};
 
 export const cursorSkins = {
   mint: { label: "Flèche menthe", color: "#6cfed9" },
@@ -84,6 +86,17 @@ export const cursorLifetime = 4200;
 export const effectLifetime = 2200;
 export const effectsPerDrop = 5;
 export const activeEffectDrops = 10;
+export const maxEffectCopies = 100;
+export const defaultEffectCopies = 17;
+
+export function validEffectCopies(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maxEffectCopies;
+}
+
+// Divide one budget between the selected animations, including any remainder.
+export function copiesInLayer(copies: number, layers: number, slot: number) {
+  return Math.floor(copies / layers) + (slot < copies % layers ? 1 : 0);
+}
 
 export function isEffectKind(kind: unknown): kind is EffectKind {
   return typeof kind === "string" && Object.hasOwn(roomEffects, kind);
@@ -127,6 +140,6 @@ export function normalizePoint(zone: SignalZone, area: {left: number; top: numbe
     : null;
 }
 
-export function popupPosition(x: number, y: number, width: number, height: number) {
-  return { left: Math.max(8, Math.min(x, width - 352)), top: Math.max(8, Math.min(y, height - 362)) };
+export function popupPosition(x: number, y: number, width: number, height: number, menuWidth: number, menuHeight: number) {
+  return { left: Math.max(8, Math.min(x, width - menuWidth - 8)), top: Math.max(8, Math.min(y, height - menuHeight - 8)) };
 }

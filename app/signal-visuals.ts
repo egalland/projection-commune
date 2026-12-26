@@ -39,10 +39,11 @@ export const effectVisuals: Record<EffectKind, { size: number; reach: number; du
   supernova: { size: 37, reach: 145, duration: 1850 },
 };
 
-export function effectParticle(kind: EffectKind, particle: number, layer: number) {
+export function effectParticle(kind: EffectKind, particle: number, layer: number, count = 0) {
   const { reach } = effectVisuals[kind];
   const angle = particle * (Math.PI * (3 - Math.sqrt(5))) + layer * .63;
-  const distance = reach * (.72 + (particle % 7) * .12) + layer * 10;
+  const distance = count > 32 ? reach * Math.sqrt((particle + 1) / 18) + layer * 10
+    : reach * (.72 + (particle % 7) * .12) + layer * 10;
   const x = Math.cos(angle) * distance;
   const y = Math.sin(angle) * distance;
   if (kind === "meteors") return { x: x * .55 + 85, y: y * .50 + 95 };

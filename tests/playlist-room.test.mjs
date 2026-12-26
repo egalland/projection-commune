@@ -1,32 +1,7 @@
 // node --test tests/playlist-room.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { after, test } from "node:test";
-import { compileFunction } from "node:vm";
-import ts from "typescript";
-
-// Use the real schema, migrations, Drizzle queries and JSON round trips.
-const root = resolve(import.meta.dirname, "..");
-const sql = new DatabaseSync(":memory:");
-after(() => sql.close());
-for (const file of readdirSync(join(root, "drizzle")).filter(f => f.endsWith(".sql")).sort()) {
-  sql.exec(readFileSync(join(root, "drizzle", file), "utf8"));
-}
-const DB = {
-  prepare(query) {
-    const stmt = sql.prepare(query);
-    return {
-      bind: (...params) => ({
-        raw: () => stmt.all(...params).map(Object.values),
-        run: () => ({ results: stmt.all(...params) }),
-      }),
-    };
-  },
-  batch: statements => statements.map(stmt => stmt.run()),
-};
+import { test } from "node:test";
+import { localRoomWorker } from "./local-room-worker.mjs";
 
 const first = "11111111111", ten = "22222222222", two = "33333333333", other = "44444444444", one = "55555555555";
 const channel = "Cinéma";
@@ -44,26 +19,8 @@ function oEmbed(input) {
   return Response.json({ title, author_name });
 }
 
-// Compile the worker's TS graph in memory with local bindings. No network or global mocks.
-const cache = new Map();
-function readModule(filename) {
-  if (cache.has(filename)) return cache.get(filename);
-  const exports = {};
-  cache.set(filename, exports);
-  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  });
-  const load = spec => {
-    if (spec === "cloudflare:workers") return { env: { DB } };
-    if (spec === "@/db") return readModule(join(root, "db/index.ts"));
-    if (spec.startsWith("@/")) return readModule(join(root, spec.slice(2) + ".ts"));
-    if (spec.startsWith(".")) return readModule(resolve(dirname(filename), spec + ".ts"));
-    return createRequire(filename)(spec);
-  };
-  compileFunction(outputText, ["exports", "require", "fetch"], { filename })(exports, load, oEmbed);
-  return exports;
-}
-const { getRoom, createRoom, updateRoom } = readModule(join(root, "lib/rooms.ts"));
+const { sql, load } = localRoomWorker({ fetch: oEmbed });
+const { getRoom, createRoom, updateRoom } = load("lib/rooms.ts");
 const host = "a".repeat(32), addon = "b".repeat(32);
 const defaults = { sort: "manual", query: "", channel: "", by: "", platform: "", source: "", status: "" };
 const settings = (overrides = {}) => ({ action: "playlist-settings", settings: { ...defaults, ...overrides } });

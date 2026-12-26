@@ -1,8 +1,9 @@
 import { and, desc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { effects, members, rooms } from "@/db/schema";
+import { effectImages, effects, members, rooms } from "@/db/schema";
+import { effectImageId } from "./effect-image";
 import { activeEffectDrops, cursorLifetime, decodeEffectKinds, defaultAppearance, effectLifetime, effectSelection,
-  presenceWindow, readAppearance, readPoint, type RoomSignals } from "./room-signals";
+  presenceWindow, readAppearance, readPoint, type RoomSignals, validEffectCopies } from "./room-signals";
 
 function member(code: string, token: string, now: number) {
   return and(eq(members.code, code), eq(members.token, token), gt(members.seenAt, now - presenceWindow));
@@ -22,6 +23,7 @@ export async function getSignals(code: string, token: string, showCursors: boole
     )).limit(50) : [],
     showEffects ? db.select({
       id: effects.id, kind: effects.kind, kinds: effects.kinds, at: effects.at, zone: effects.zone, x: effects.x, y: effects.y,
+      copies: effects.copies, image: effects.image,
     }).from(effects).where(and(eq(effects.code, code), gt(effects.at, now - effectLifetime)))
       .orderBy(desc(effects.at)).limit(activeEffectDrops) : [],
   ]);
@@ -29,8 +31,9 @@ export async function getSignals(code: string, token: string, showCursors: boole
     now,
     cursors: cursors.flatMap(({ id, name, zone, x, y, skin, animation, image, size }) => id && zone && x !== null && y !== null
       ? [{ id, name, zone, x: x / 10000, y: y / 10000, ...(readAppearance({ skin, animation, image: image ?? undefined, size: size ?? undefined }) ?? defaultAppearance) }] : []),
-    effects: recentEffects.map(({ kinds, kind, x, y, ...effect }) =>
-      ({ ...effect, kind, kinds: decodeEffectKinds(kinds, kind), x: x / 10000, y: y / 10000 })),
+    effects: recentEffects.map(({ kinds, kind, x, y, copies, image, ...effect }) =>
+      ({ ...effect, kind, kinds: decodeEffectKinds(kinds, kind), x: x / 10000, y: y / 10000,
+        copies: copies ?? undefined, image: image ?? undefined })),
   } satisfies RoomSignals;
 }
 
@@ -45,21 +48,30 @@ export async function postSignal(code: string, token: string, input: Record<stri
   if (input.action === "effect" || input.action === "effects") {
     const point = readPoint(input.point);
     const kinds = effectSelection(input.action === "effects" ? input.kinds : [input.kind]);
-    if (!point || !kinds) return bad();
+    const { copies, image } = input;
+    if (!point || !kinds || (copies !== undefined && (!validEffectCopies(copies) || copies < kinds.length))) return bad();
+    if (image !== undefined && (typeof image !== "string" || !effectImageId.test(image) || kinds.length !== 1 || copies === undefined)) return bad();
     const own = await db.select({ token: members.token }).from(members).where(active).get();
     if (!own) return denied();
+    if (image) {
+      const available = await db.select({ id: effectImages.id }).from(effectImages).where(and(
+        eq(effectImages.id, image), eq(effectImages.code, code), eq(effectImages.owner, token),
+        gt(effectImages.expiresAt, now + effectLifetime),
+      )).get();
+      if (!available) return Response.json({ error: "L’image de cet effet a expiré." }, { status: 410, headers });
+    }
     const id = crypto.randomUUID();
     const cutoff = now - effectLifetime;
-    const inserted = await db.run(sql`INSERT INTO ${effects} ("id", "code", "at", "kind", "kinds", "zone", "x", "y")
+    const inserted = await db.run(sql`INSERT INTO ${effects} ("id", "code", "at", "kind", "kinds", "zone", "x", "y", "copies", "image")
       SELECT ${id}, ${code}, ${now}, ${kinds[0]}, ${JSON.stringify(kinds)}, ${point.zone},
-        ${Math.round(point.x * 10000)}, ${Math.round(point.y * 10000)}
+        ${Math.round(point.x * 10000)}, ${Math.round(point.y * 10000)}, ${copies ?? null}, ${image ?? null}
       WHERE (SELECT COUNT(*) FROM ${effects} WHERE "code" = ${code} AND "at" > ${cutoff}) < ${activeEffectDrops}`);
     if (!inserted.meta.changes) return Response.json({ error: "Il y a déjà beaucoup d’effets à l’écran. Réessaie dans un instant." }, { status: 429, headers });
     await db.batch([
       db.delete(effects).where(and(eq(effects.code, code), lt(effects.at, cutoff))),
       db.update(rooms).set({ activeAt: sql`max(coalesce(${rooms.activeAt}, 0), ${now})` }).where(eq(rooms.code, code)),
     ]);
-    return Response.json({ id, kind: kinds[0], kinds, at: now, ...point }, { status: 201, headers });
+    return Response.json({ id, kind: kinds[0], kinds, copies, image, at: now, ...point }, { status: 201, headers });
   }
 
   const sequence = input.seq;

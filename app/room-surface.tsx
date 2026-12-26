@@ -1,26 +1,30 @@
 "use client";
 
-import { Diamond, FileVideo, Flower2, Image, MousePointer2, Navigation, Rocket, Sparkles, X, Zap } from "lucide-react";
+import { Diamond, FileVideo, Flower2, Image, MousePointer2, Navigation, Rocket, Smile, Sparkles, X, Zap } from "lucide-react";
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCursorSize, maxCursorSize, maxNativeCursorSize, minCursorSize } from "@/lib/cursor-png";
 import { makeCursorPng, nativeCursorCss } from "./cursor-png";
 import type { BoardQuickImage, BoardQuickVideo } from "./room-board";
-import { cursorAnimations, cursorSkins, defaultAppearance, effectLifetime, effectsPerDrop, effectSelection, normalizePoint,
+import { activeEffectDrops, copiesInLayer, cursorAnimations, cursorSkins, defaultAppearance, defaultEffectCopies, effectLifetime,
+  effectsPerDrop, effectSelection, maxEffectCopies, normalizePoint, validEffectCopies,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
 
 import { cursorFollowDuration, effectIntensity, effectParticle, effectParticles, effectRange, effectVisuals, readEffectLevel,
   trailDuration, trailSegment, trailSegments, type EffectLevel } from "./signal-visuals";
+import { createEffectImages, type EffectImages, type PreparedPicture } from "./effect-images";
+import { EffectQuantity, PictureBurst, PictureControls, PicturePreview } from "./effect-picture";
 
 const sampleInterval = 100;
 const cursorFeedInterval = 145;
 const stillRefreshInterval = 520;
 const effectFeedInterval = 480;
 const preferenceKey = "projection-room-preferences";
+const copiesKey = "projection-effect-copies";
 const defaultPrefs = {
   share: false, cursors: true, effects: true, cursorEffects: true, selfCursorEffects: true,
   showOwnCursorStyle: false, appearance: defaultAppearance, png: "",
@@ -33,10 +37,10 @@ type EffectPreference = "intensity" | "range" | "videoIntensity" | "videoRange";
 type EffectLevels = { intensity: EffectLevel; range: EffectLevel };
 type EffectOnScreen = RoomEffect & { expires: number; age: number };
 type Menu = {
-  point: SignalPoint | null; video: boolean; left: number; top: number;
+  point: SignalPoint | null; video: boolean;
   x: number; y: number; dialog: HTMLDialogElement | null;
 };
-type Armed = { kinds: EffectKind[]; video: boolean };
+type Armed = { kinds: EffectKind[]; video: boolean; picture?: PreparedPicture };
 const preferenceContext = createContext<{
   prefs: Prefs;
   setPreference(name: TogglePreference, value: boolean): void;
@@ -367,17 +371,25 @@ function LocalCursor({ root, appearance, size, renderCursor, imageSrc }: {
   </Marker>;
 }
 
-function VisualEffect({ effect, intensity, range }: { effect: EffectOnScreen } & EffectLevels) {
+const VisualEffect = memo(function VisualEffect({ effect, intensity, range, images, onDecoded }: {
+  effect: EffectOnScreen; images: EffectImages; onDecoded(eventId: string): void;
+} & EffectLevels) {
+  if (effect.image) return <PictureBurst images={images} id={effect.image} copies={effect.copies ?? 1}
+    kind={effect.kind} range={range} intensity={intensity} age={effect.age} eventId={effect.id} onDecoded={onDecoded}/>;
   const level = effectIntensity[intensity];
-  return <>{(effect.kinds ?? [effect.kind]).map((kind, slot) => {
+  const kinds = effect.kinds ?? [effect.kind];
+  return <>{kinds.map((kind, slot) => {
     const { icon, color } = roomEffects[kind];
     const { size, duration } = effectVisuals[kind];
+    const count = effect.copies ? copiesInLayer(effect.copies, kinds.length, slot)
+      : Math.min(Math.round(effectParticles(kind) * level.count), copiesInLayer(maxEffectCopies, kinds.length, slot));
     return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind} data-effect-intensity={intensity}
+      data-copies={effect.copies}
       style={{ "--effect-size": `${size * level.size}px`, "--effect-color": color, "--effect-duration": `${duration}ms`,
         "--effect-glow": `${level.glow}px`, "--effect-reach": effectRange[range].scale,
         "--burst-age": `${-effect.age}ms` } as React.CSSProperties}>
-      {Array.from({ length: Math.round(effectParticles(kind) * level.count) }, (_, index) => {
-        const { x, y } = effectParticle(kind, index, slot);
+      {Array.from({ length: count }, (_, index) => {
+        const { x, y } = effectParticle(kind, index, slot, count);
         return <i key={index} style={{
           "--dx": `${x}px`, "--dy": `${y}px`, "--hue": (index * 47 + slot * 37 + 25) % 360,
           animationDelay: `${(index % 3) * 26 - effect.age}ms`,
@@ -385,7 +397,7 @@ function VisualEffect({ effect, intensity, range }: { effect: EffectOnScreen } &
       })}
     </span>;
   })}</>;
-}
+});
 
 export function RoomSurface({ code, modalOpen, getToken, children, onError, surfaceRef, cinema, cinemaControls, quickVideo, quickImage }: {
   code?: string;
@@ -407,8 +419,14 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const menuRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [selected, setSelected] = useState<EffectKind[]>([]);
+  const [copies, setCopies] = useState(defaultEffectCopies);
+  const [pictureMode, setPictureMode] = useState(false);
+  const [picture, setPicture] = useState<PreparedPicture | null>(null);
+  const [motion, setMotion] = useState<EffectKind>("spark");
+  const [sendingPicture, setSendingPicture] = useState(false);
+  const images = useMemo(() => createEffectImages(code ?? "", getToken), [code, getToken]);
   const [armed, setArmed] = useState<Armed | null>(null);
+  const selected = armed?.kinds ?? [];
   const loaded = useRef<Armed | null>(null);
   const placementCursor = useRef<HTMLSpanElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
@@ -451,6 +469,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
 
   useEffect(() => {
     try {
+      const savedCopies = Number(localStorage.getItem(copiesKey));
+      if (validEffectCopies(savedCopies)) setCopies(savedCopies);
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
       const bytes = cursorPngBytes(saved.png);
       const { skin, animation, size } = readAppearance(saved.appearance) ?? defaultAppearance;
@@ -667,6 +687,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     return () => window.removeEventListener("scroll", updatePointerAfterScroll);
   }, [code]);
 
+  const pictureDecoded = useCallback((eventId: string) => {
+    const now = Date.now();
+    setEffects(current => current.map(item => item.id === eventId ? { ...item, expires: now + effectLifetime - item.age } : item));
+  }, []);
+
   function receiveEffects(recent: RoomEffect[], asOf: number) {
     const now = Date.now();
     setEffects((previous) => {
@@ -674,9 +699,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       const additions = recent.flatMap((entry) => {
         const age = Math.max(0, asOf - entry.at);
         if (age >= effectLifetime || live.some((saved) => saved.id === entry.id)) return [];
-        return [{ ...entry, age, expires: now + effectLifetime - age }];
+        // Start the local lifetime of a new picture only once the shared resource has decoded.
+        const loading = entry.image ? 10_000 : 0;
+        return [{ ...entry, age, expires: now + loading + effectLifetime - age }];
       });
-      return live.length === previous.length && !additions.length ? previous : [...live, ...additions];
+      return live.length === previous.length && !additions.length ? previous : [...live, ...additions.reverse()].slice(-activeEffectDrops);
     });
   }
 
@@ -737,7 +764,6 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   function clearArmed(restoreFocus: boolean) {
     loaded.current = null;
     setArmed(null);
-    setSelected([]);
     if (restoreFocus) opener.current?.focus({ preventScroll: true });
   }
 
@@ -745,6 +771,21 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     setMenu(null);
     if (modalOpen) clearArmed(false);
   }, [modalOpen]);
+
+  useLayoutEffect(() => {
+    const panel = menuRef.current;
+    if (!menu || !panel) return;
+    const position = () => {
+      const { left, top } = popupPosition(menu.x, menu.y, document.documentElement.clientWidth, document.documentElement.clientHeight,
+        panel.offsetWidth, panel.offsetHeight);
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -784,8 +825,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   function openAt(point: SignalPoint | null, x: number, y: number, trigger: HTMLElement | null, video: boolean, target?: EventTarget | null) {
     opener.current = trigger;
     const dialog = target instanceof Element ? target.closest<HTMLDialogElement>("dialog[open]") : null;
-    if (point) setSelected([]);
-    setMenu({ point, video, x, y, ...popupPosition(x, y, document.documentElement.clientWidth, document.documentElement.clientHeight), dialog });
+    setMenu({ point, video, x, y, dialog });
   }
 
   function contextualEffects(event: MouseEvent<HTMLElement>) {
@@ -809,9 +849,20 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     opener.current?.focus({ preventScroll: true });
   }
 
-  async function sendEffects(kinds: EffectKind[], point: SignalPoint) {
+  function changeCopies(value: number) {
+    setCopies(value);
+    try { localStorage.setItem(copiesKey, String(value)); } catch {}
+  }
+
+  async function sendEffects(kinds: EffectKind[], point: SignalPoint, file?: PreparedPicture) {
+    if (file) setSendingPicture(true);
     try {
-      const response = await post({ action: "effects", point, kinds });
+      const input = { action: "effects", point, kinds, copies };
+      const image = file ? await images.share(file) : undefined;
+      let response = await post({ ...input, image });
+      if (response.status === 410 && file && image) {
+        response = await post({ ...input, image: await images.share(file, image) });
+      }
       if (!response.ok) {
         const detail = await response.json().catch(() => null);
         const message = detail && typeof detail === "object" && "error" in detail && typeof detail.error === "string" ? detail.error : "";
@@ -821,7 +872,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       if (receivesEffects.current) receiveEffects([effect], effect.at);
     } catch (error) {
       onError(error instanceof Error ? error.message : "Les effets n’ont pas pu être envoyés.");
-    }
+    } finally { if (file) setSendingPicture(false); }
   }
 
   function drop(point: SignalPoint) {
@@ -829,7 +880,19 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     if (!current) return;
     clearArmed(true);
     setMenu(null);
-    void sendEffects(current.kinds, point);
+    void sendEffects(current.kinds, point, current.picture);
+  }
+
+  function pickPicture(file: PreparedPicture) {
+    if (!menu) return;
+    closeMenu();
+    if (menu.point) {
+      void sendEffects([motion], menu.point, file);
+    } else {
+      const next = { kinds: [motion], video: menu.video, picture: file };
+      loaded.current = next;
+      setArmed(next);
+    }
   }
 
   function pickEffect(kind: EffectKind) {
@@ -845,7 +908,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       const next = kinds ? { kinds, video: menu.video } : null;
       loaded.current = next;
       setArmed(next);
-      setSelected(selection);
+      if (selection.length > copies) changeCopies(selection.length);
     }
   }
 
@@ -881,11 +944,35 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     quickImage && { title: "Envoyer l’image prête", Icon: Image, media: quickImage, muted: false },
   ];
   const effectMenu = menu && <div ref={menuRef} role="dialog" aria-label="Palette d’effets" className="effect-menu" data-deposit-control
-    style={{ left: menu.left, top: menu.top }} onKeyDown={(event) => {
+    onKeyDown={(event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); clearArmed(false); closeMenu(); }
     }}>
     <div className="effect-menu-heading"><b>{menu.video ? "Effets sur la vidéo" : menu.point ? "Effets à cet endroit" : "Choisir les effets"}</b>
       <button className="icon-btn" type="button" aria-label="Fermer la palette" onClick={closeMenu}><X size={17}/></button></div>
+    <div className="effect-mode" role="group" aria-label="Visuel de l’effet">
+      <button type="button" aria-pressed={!pictureMode} onClick={() => {
+        if (pictureMode) { clearArmed(false); setPictureMode(false); }
+      }}><Smile size={17}/>Émojis</button>
+      <button type="button" aria-pressed={pictureMode} onClick={() => {
+        if (!pictureMode) { clearArmed(false); setPictureMode(true); }
+      }}><Image size={17}/>Image / GIF</button>
+    </div>
+    <EffectQuantity copies={copies} min={Math.max(1, selected.length)} onChange={changeCopies}/>
+    {pictureMode && <PictureControls picture={picture} kept={quickImage?.file} here={!!menu.point}
+      onChange={next => { clearArmed(false); setPicture(next); }}
+      motion={motion} setMotion={kind => { clearArmed(false); setMotion(kind); }} onLaunch={pickPicture}/>}
+    {menu.video && <EffectDisplaySettings video/>}
+    {!pictureMode && <div className="effect-grid">
+      {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
+        <button type="button" key={kind} aria-pressed={menu.point ? undefined : selected.includes(kind)}
+          disabled={!menu.point && selected.length >= effectsPerDrop && !selected.includes(kind)}
+          onClick={() => pickEffect(kind)}>
+          <span aria-hidden="true" style={{ color: roomEffects[kind].color }}>{roomEffects[kind].icon}</span>{roomEffects[kind].label}
+        </button>)}
+    </div>}
+    {!pictureMode && !menu.point && <div className="effect-menu-actions">
+      <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
+    </div>}
     {menu.point && !menu.dialog && quickMedia.map((choice) => {
       if (!choice) return null;
       const { title, Icon, media, muted } = choice;
@@ -899,18 +986,6 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         <span><b>{title}</b><small>{media.label}{muted ? " · sans son" : ""}</small></span>
       </button>;
     })}
-    {menu.video && <EffectDisplaySettings video/>}
-    <div className="effect-grid">
-      {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
-        <button type="button" key={kind} aria-pressed={menu.point ? undefined : selected.includes(kind)}
-          disabled={!menu.point && selected.length >= effectsPerDrop && !selected.includes(kind)}
-          onClick={() => pickEffect(kind)}>
-          <span aria-hidden="true" style={{ color: roomEffects[kind].color }}>{roomEffects[kind].icon}</span>{roomEffects[kind].label}
-        </button>)}
-    </div>
-    {!menu.point && <div className="effect-menu-actions">
-      <span>{selected.length}/{effectsPerDrop}</span><span>{selected.length ? "Clique où les déposer." : "Sélectionne un ou plusieurs effets."}</span>
-    </div>}
   </div>;
   return <preferenceContext.Provider value={{ prefs, setPreference, setAppearance, setCursorPng, openEffects, dropAtVideoCenter, armed,
     setEffectLevel: (name, value) => savePreferences({ [name]: value }) }}>
@@ -922,8 +997,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
       data-effects-loaded={armed ? armed.kinds.length : undefined}>
       {children}
       {code && prefs.effects && <div className="room-signal-layer" aria-hidden="true">
-        {effects.slice(-10).map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
-          <VisualEffect effect={effect} {...effectLevels(prefs, effect.zone === "stage")}/>
+        {effects.map((effect) => <Marker root={main} point={effect} key={effect.id} className="room-effect-marker">
+          <VisualEffect effect={effect} images={images} onDecoded={pictureDecoded} {...effectLevels(prefs, effect.zone === "stage")}/>
         </Marker>)}
       </div>}
       {code && prefs.cursors && <div className="room-cursor-layer" aria-hidden="true">
@@ -942,10 +1017,11 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
           size={prefs.appearance.size ?? (prefs.png ? cursorEdge : defaultCursorSize)} imageSrc={renderCursor ? prefs.png : ""}/>
       </div>}
       {armed && <span ref={placementCursor} className="effect-placement-cursor" aria-hidden="true" hidden>
-        {armed.kinds.map((kind) => <span key={kind}>{roomEffects[kind].icon}</span>)}
+        {armed.picture ? <PicturePreview picture={armed.picture}/> : armed.kinds.map((kind) => <span key={kind}>{roomEffects[kind].icon}</span>)}
       </span>}
+      {sendingPicture && !armed && <div role="status" className="effect-deposit-status"><Sparkles size={16}/> Envoi de l’image…</div>}
       {armed && <div className="effect-deposit-status" data-deposit-control>
-        <span aria-live="polite"><Sparkles size={18}/> {armed.kinds.length} {armed.kinds.length === 1 ? "effet chargé" : "effets chargés"}</span>
+        <span aria-live="polite"><Sparkles size={18}/> {armed.picture ? "Image prête" : armed.kinds.length === 1 ? "Effet prêt" : `${armed.kinds.length} effets prêts`} · ×{copies}</span>
         <span className="deposit-help">Clique ou touche l’endroit voulu.</span>
         <button className="button secondary" type="button" onClick={dropAtCenter}>Déposer au centre</button>
         <button className="button secondary" type="button" onClick={() => clearArmed(true)}>Annuler</button>

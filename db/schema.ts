@@ -71,10 +71,22 @@ export const effects = sqliteTable("room_effects", {
   at: integer().notNull(),
   kind: text().$type<EffectKind>().notNull(),
   kinds: text(),
+  copies: integer(),
+  image: text(),
   zone: text().$type<SignalZone>().notNull(),
   x: integer().notNull(),
   y: integer().notNull(),
 }, (table) => [index("room_effects_recent").on(table.code, table.at)]);
+
+export const effectImages = sqliteTable("room_effect_images", {
+  id: text().primaryKey(),
+  code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),
+  owner: text().notNull(),
+  expiresAt: integer("expires_at").notNull(),
+}, (table) => [
+  index("room_effect_images_owner").on(table.code, table.owner),
+  index("room_effect_images_expiry").on(table.expiresAt),
+]);
 
 export const boardItems = sqliteTable("room_board_items", {
   code: text().notNull().references(() => rooms.code, { onDelete: "cascade" }),

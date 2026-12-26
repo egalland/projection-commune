@@ -68,6 +68,17 @@ Pendant un déplacement sur la barre, la position choisie reste affichée jusqu�
 
 Sur une petite fenêtre, agrandis le lecteur ou utilise **Ouvrir sur Twitch**. Les liens YouTube Live de type `youtube.com/live/…` se collent dans le même champ et utilisent le lecteur YouTube.
 
+## Lancer un effet au clic droit
+
+Fais un clic droit dans le salon ou sur la zone vidéo. Règle **Quantité** de 1 à 100 avec le curseur ou en saisissant un nombre. Ce choix reste en mémoire dans le navigateur.
+
+- Dans **Émojis**, clique sur un motif pour le lancer à cet endroit.
+- Dans **Image / GIF**, choisis un fichier, colle une image ou reprends l’image prête du calque. Vérifie l’aperçu, choisis **Éclat**, **Pluie**, **Envol** ou **Tourbillon**, puis clique sur **Lancer ici**. Le visuel reste disponible dans cet onglet tant que tu restes dans le salon. Les boutons à côté de l’aperçu permettent de le remplacer ou de le retirer.
+
+Chaque image mesure **100 px de haut** et sa largeur suit les proportions d’origine. Les GIF conservent leur animation. Les images fixes PNG, JPEG, WebP et AVIF sont acceptées jusqu’à 25 Mo et réduites avant l’envoi. Les GIF sont limités à 12 Mo et 4 mégapixels. Chaque envoi réutilise un seul fichier pour toutes les copies. Le fichier partagé est temporaire et réservé au salon.
+
+Avec le bouton **Effets**, tu peux aussi choisir l’emplacement après avoir préparé le visuel. Si tu combines plusieurs motifs, la quantité totale se répartit entre eux, avec au moins une copie de chacun. Pour masquer les effets sur ton écran, désactive **Voir les effets** dans les réglages.
+
 ## Dessiner dans le salon
 
 Ouvre le **Calque** depuis la playlist. Tu peux dessiner sur toute la page, choisir une couleur avec la pipette et effacer des zones au passage de la gomme. Le crayon et la gomme désactivent la sélection de médias et de texte pendant le geste. Chacun peut masquer le calque pour lui-même. **Annuler** (Ctrl+Z ou ⌘Z) retire ton dernier coup de crayon ou de gomme. **Tout effacer** remet le calque partagé à zéro après confirmation.
