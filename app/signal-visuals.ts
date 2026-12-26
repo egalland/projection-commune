@@ -39,16 +39,28 @@ export const effectVisuals: Record<EffectKind, { size: number; reach: number; du
   supernova: { size: 37, reach: 145, duration: 1850 },
 };
 
-export function effectParticle(kind: EffectKind, particle: number, layer: number, count = 0) {
-  const { reach } = effectVisuals[kind];
-  const angle = particle * (Math.PI * (3 - Math.sqrt(5))) + layer * .63;
-  const distance = count > 32 ? reach * Math.sqrt((particle + 1) / 18) + layer * 10
-    : reach * (.72 + (particle % 7) * .12) + layer * 10;
-  const x = Math.cos(angle) * distance;
-  const y = Math.sin(angle) * distance;
-  if (kind === "meteors") return { x: x * .55 + 85, y: y * .50 + 95 };
-  if (kind === "aurora") return { x: x * 1.35, y: y * .38 - 42 };
+// Distances are percentages of each viewport axis. Area stays uniform as density changes.
+const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+function scatter(index: number, count: number, radius: number, rotation: number) {
+  const angle = index * (count < 6 ? 2 * Math.PI / count : goldenAngle) + rotation;
+  const distance = radius * (count < 6 ? .76 : Math.sqrt((index + .5) / count));
+  return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance };
+}
+
+export function effectParticle(kind: EffectKind, particle: number, layer: number, count: number) {
+  const { x, y } = scatter(particle, count, effectVisuals[kind].reach * .54, layer * 1.13 + .22);
+  if (kind === "meteors") return { x: x * .58 + 28, y: y * .54 + 32 };
+  if (kind === "aurora") return { x: x * 1.12, y: y * .42 - 12 };
   return { x, y };
+}
+
+export function pictureParticle(kind: EffectKind, index: number, count: number) {
+  const { x, y } = scatter(index, count, count === 1 ? 0 : 70, .22);
+  const drift = count === 1 ? 0 : kind === "snow" ? 22 : kind === "bubbles" ? -22 : 0;
+  return {
+    x, y: y + drift, midX: kind === "vortex" ? -y * .65 : x * .73,
+    midY: kind === "vortex" ? x * .65 : y * .73 + drift * .42,
+  };
 }
 
 export function effectParticles(kind: EffectKind) {

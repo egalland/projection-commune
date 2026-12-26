@@ -1,0 +1,1 @@
+ALTER TABLE `room_effects` ADD `spread` integer;

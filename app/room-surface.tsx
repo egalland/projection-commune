@@ -10,14 +10,14 @@ import { cursorEdge, cursorImageId, cursorImagePath, cursorPngBytes, defaultCurs
 import { makeCursorPng, nativeCursorCss } from "./cursor-png";
 import type { BoardQuickImage, BoardQuickVideo } from "./room-board";
 import { activeEffectDrops, copiesInLayer, cursorAnimations, cursorSkins, defaultAppearance, defaultEffectCopies, effectLifetime,
-  effectsPerDrop, effectSelection, maxEffectCopies, normalizePoint, validEffectCopies,
+  defaultEffectSpread, effectsPerDrop, effectSelection, maxEffectCopies, normalizePoint, validEffectCopies, validEffectSpread,
   popupPosition, readAppearance, readPoint, roomEffects, type CursorAnimation, type CursorAppearance, type CursorSkin,
   type EffectKind, type RoomCursor, type RoomEffect, type RoomSignals, type SignalPoint, type SignalZone } from "@/lib/room-signals";
 
 import { cursorFollowDuration, effectIntensity, effectParticle, effectParticles, effectRange, effectVisuals, readEffectLevel,
   trailDuration, trailSegment, trailSegments, type EffectLevel } from "./signal-visuals";
 import { createEffectImages, type EffectImages, type PreparedPicture } from "./effect-images";
-import { EffectQuantity, PictureBurst, PictureControls, PicturePreview } from "./effect-picture";
+import { EffectSlider, PictureBurst, PictureControls, PicturePreview } from "./effect-picture";
 
 const sampleInterval = 100;
 const cursorFeedInterval = 145;
@@ -25,6 +25,7 @@ const stillRefreshInterval = 520;
 const effectFeedInterval = 480;
 const preferenceKey = "projection-room-preferences";
 const copiesKey = "projection-effect-copies";
+const spreadKey = "projection-effect-spread";
 const defaultPrefs = {
   share: false, cursors: true, effects: true, cursorEffects: true, selfCursorEffects: true,
   showOwnCursorStyle: false, appearance: defaultAppearance, png: "",
@@ -374,7 +375,8 @@ function LocalCursor({ root, appearance, size, renderCursor, imageSrc }: {
 const VisualEffect = memo(function VisualEffect({ effect, intensity, range, images, onDecoded }: {
   effect: EffectOnScreen; images: EffectImages; onDecoded(eventId: string): void;
 } & EffectLevels) {
-  if (effect.image) return <PictureBurst images={images} id={effect.image} copies={effect.copies ?? 1}
+  const spread = effect.spread ?? defaultEffectSpread;
+  if (effect.image) return <PictureBurst images={images} id={effect.image} copies={effect.copies ?? 1} spread={spread}
     kind={effect.kind} range={range} intensity={intensity} age={effect.age} eventId={effect.id} onDecoded={onDecoded}/>;
   const level = effectIntensity[intensity];
   const kinds = effect.kinds ?? [effect.kind];
@@ -384,14 +386,14 @@ const VisualEffect = memo(function VisualEffect({ effect, intensity, range, imag
     const count = effect.copies ? copiesInLayer(effect.copies, kinds.length, slot)
       : Math.min(Math.round(effectParticles(kind) * level.count), copiesInLayer(maxEffectCopies, kinds.length, slot));
     return <span key={kind} className={`visual-effect effect-${kind}`} data-effect-kind={kind} data-effect-intensity={intensity}
-      data-copies={effect.copies}
+      data-copies={effect.copies} data-spread={spread}
       style={{ "--effect-size": `${size * level.size}px`, "--effect-color": color, "--effect-duration": `${duration}ms`,
-        "--effect-glow": `${level.glow}px`, "--effect-reach": effectRange[range].scale,
+        "--effect-glow": `${level.glow}px`, "--effect-reach": effectRange[range].scale * spread / 100,
         "--burst-age": `${-effect.age}ms` } as React.CSSProperties}>
       {Array.from({ length: count }, (_, index) => {
         const { x, y } = effectParticle(kind, index, slot, count);
         return <i key={index} style={{
-          "--dx": `${x}px`, "--dy": `${y}px`, "--hue": (index * 47 + slot * 37 + 25) % 360,
+          "--dx": `${x}vw`, "--dy": `${y}vh`, "--hue": (index * 47 + slot * 37 + 25) % 360,
           animationDelay: `${(index % 3) * 26 - effect.age}ms`,
         } as React.CSSProperties}>{icon}</i>;
       })}
@@ -420,6 +422,7 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
   const opener = useRef<HTMLElement | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [copies, setCopies] = useState(defaultEffectCopies);
+  const [spread, setSpread] = useState(defaultEffectSpread);
   const [pictureMode, setPictureMode] = useState(false);
   const [picture, setPicture] = useState<PreparedPicture | null>(null);
   const [motion, setMotion] = useState<EffectKind>("spark");
@@ -471,6 +474,8 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     try {
       const savedCopies = Number(localStorage.getItem(copiesKey));
       if (validEffectCopies(savedCopies)) setCopies(savedCopies);
+      const savedSpread = Number(localStorage.getItem(spreadKey));
+      if (validEffectSpread(savedSpread)) setSpread(savedSpread);
       const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
       const bytes = cursorPngBytes(saved.png);
       const { skin, animation, size } = readAppearance(saved.appearance) ?? defaultAppearance;
@@ -854,10 +859,15 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
     try { localStorage.setItem(copiesKey, String(value)); } catch {}
   }
 
+  function changeSpread(value: number) {
+    setSpread(value);
+    try { localStorage.setItem(spreadKey, String(value)); } catch {}
+  }
+
   async function sendEffects(kinds: EffectKind[], point: SignalPoint, file?: PreparedPicture) {
     if (file) setSendingPicture(true);
     try {
-      const input = { action: "effects", point, kinds, copies };
+      const input = { action: "effects", point, kinds, copies, spread };
       const image = file ? await images.share(file) : undefined;
       let response = await post({ ...input, image });
       if (response.status === 410 && file && image) {
@@ -957,11 +967,15 @@ export function RoomSurface({ code, modalOpen, getToken, children, onError, surf
         if (!pictureMode) { clearArmed(false); setPictureMode(true); }
       }}><Image size={17}/>Image / GIF</button>
     </div>
-    <EffectQuantity copies={copies} min={Math.max(1, selected.length)} onChange={changeCopies}/>
+    <EffectSlider control="copies" value={copies} minCopies={Math.max(1, selected.length)} onChange={changeCopies}/>
+    <EffectSlider control="spread" value={spread} onChange={changeSpread}/>
     {pictureMode && <PictureControls picture={picture} kept={quickImage?.file} here={!!menu.point}
       onChange={next => { clearArmed(false); setPicture(next); }}
       motion={motion} setMotion={kind => { clearArmed(false); setMotion(kind); }} onLaunch={pickPicture}/>}
-    {menu.video && <EffectDisplaySettings video/>}
+    {menu.video && <details className="effect-local-settings">
+      <summary>Affichage sur mon écran</summary>
+      <EffectDisplaySettings video/>
+    </details>}
     {!pictureMode && <div className="effect-grid">
       {(Object.keys(roomEffects) as EffectKind[]).map((kind) =>
         <button type="button" key={kind} aria-pressed={menu.point ? undefined : selected.includes(kind)}

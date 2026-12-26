@@ -3,22 +3,30 @@
 import { ImagePlus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
 import { effectImageHeight } from "@/lib/effect-image";
-import { maxEffectCopies, type EffectKind } from "@/lib/room-signals";
+import { maxEffectCopies, maxEffectSpread, minEffectSpread, type EffectKind } from "@/lib/room-signals";
 import { preparePicture, type EffectImages, type PreparedPicture } from "./effect-images";
-import { effectRange, type EffectLevel } from "./signal-visuals";
+import { effectRange, pictureParticle, type EffectLevel } from "./signal-visuals";
 
-export function EffectQuantity({ copies, min, onChange }: { copies: number; min: number; onChange(n: number): void }) {
+export function EffectSlider({ control, value, minCopies = 1, onChange }: {
+  control: "copies" | "spread"; value: number; minCopies?: number; onChange(n: number): void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
+  const spread = control === "spread";
+  const id = spread ? "effect-spread" : "effect-number";
+  const min = spread ? minEffectSpread : minCopies;
+  const max = spread ? maxEffectSpread : maxEffectCopies;
+  const unit = spread ? " %" : "";
   return <div className="effect-quantity">
-    <label htmlFor="effect-number">Quantité</label>
-    <input type="range" min={min} max={maxEffectCopies} value={copies} aria-label="Régler la quantité"
+    <label htmlFor={id}>{spread ? "Dispersion" : "Quantité"}<small>{min} à {max}{unit}</small></label>
+    <input type="range" min={min} max={max} value={value}
+      aria-label={spread ? "Régler la dispersion" : "Régler la quantité"} aria-valuetext={value + unit}
       onChange={event => { setDraft(null); onChange(event.currentTarget.valueAsNumber); }}/>
-    <input id="effect-number" type="number" min={min} max={maxEffectCopies} inputMode="numeric"
-      value={draft ?? copies} onFocus={event => event.currentTarget.select()}
+    <input id={id} type="number" min={min} max={max} inputMode="numeric"
+      value={draft ?? value} onFocus={event => event.currentTarget.select()}
       onChange={event => {
         const { value, valueAsNumber } = event.currentTarget;
         setDraft(value);
-        if (value) onChange(Math.min(maxEffectCopies, Math.max(min, Math.round(valueAsNumber))));
+        if (value) onChange(Math.min(max, Math.max(min, Math.round(valueAsNumber))));
       }}
       onBlur={() => setDraft(null)}
       onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}/>
@@ -101,12 +109,12 @@ export function PictureControls({ picture, kept, onChange, motion, setMotion, on
 }
 
 type BurstProps = {
-  images: EffectImages; id: string; copies: number; kind: EffectKind; age: number; range: EffectLevel;
+  images: EffectImages; id: string; copies: number; kind: EffectKind; age: number; range: EffectLevel; spread: number;
   intensity: EffectLevel; eventId: string; onDecoded(eventId: string): void;
 };
 
 // All particles reference the same decoded resource. Only transform and opacity animate.
-export const PictureBurst = memo(function PictureBurst({ images, id, copies, kind, age, range, intensity, eventId, onDecoded }: BurstProps) {
+export const PictureBurst = memo(function PictureBurst({ images, id, copies, kind, age, range, spread, intensity, eventId, onDecoded }: BurstProps) {
   const [source, setSource] = useState<{ url: string; aspect: number } | null>(null);
   useEffect(() => {
     let active = true;
@@ -124,23 +132,18 @@ export const PictureBurst = memo(function PictureBurst({ images, id, copies, kin
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [images, id, eventId, onDecoded]);
   if (!source) return null;
-  const radius = (70 + Math.sqrt(copies) * 47) * effectRange[range].scale;
   const width = effectImageHeight * source.aspect;
+  const reach = effectRange[range].scale * spread / 100;
   return <span className="visual-effect picture-burst" data-effect-kind={kind} data-effect-intensity={intensity} data-copies={copies}
-    style={{ "--effect-color": "#ccbcff", "--burst-age": `${-age}ms`, "--picture-width": `${width}px`,
+    data-spread={spread} style={{ "--effect-color": "#ccbcff", "--effect-reach": reach, "--burst-age": `${-age}ms`, "--picture-width": `${width}px`,
       "--picture-height": `${effectImageHeight}px` } as CSSProperties}>
     {Array.from({ length: copies }, (_, i) => {
-      const angle = i * Math.PI * (3 - Math.sqrt(5));
-      const distance = radius * Math.sqrt(i / copies);
-      const x = Math.cos(angle) * distance;
-      const y = Math.sin(angle) * distance;
-      const drift = copies === 1 ? 0 : kind === "snow" ? 115 : kind === "bubbles" ? -115 : 0;
-      return <i key={i} style={{
-        "--dx": `${x}px`, "--dy": `${y + drift}px`,
-        "--mid-x": `${kind === "vortex" ? -y * .65 : x * .73}px`,
-        "--mid-y": `${kind === "vortex" ? x * .65 : y * .73 + drift * .42}px`,
-        animationDelay: `${(i % 7) * 25 - age}ms`,
-      } as CSSProperties}><img src={source.url} alt="" draggable={false}/></i>;
+      const { x, y, midX, midY } = pictureParticle(kind, i, copies);
+      // Interleave depth so the outer copies don't cover every inner ring.
+      return <img key={i} src={source.url} alt="" draggable={false} style={{
+        "--dx": `${x}vw`, "--dy": `${y}vh`, "--mid-x": `${midX}vw`, "--mid-y": `${midY}vh`,
+        zIndex: (i * 43) % 97, animationDelay: `${(i % 7) * 35 - age}ms`,
+      } as CSSProperties}/>;
     })}
   </span>;
 });

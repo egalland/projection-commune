@@ -26,7 +26,7 @@ export const roomEffects = {
 } as const;
 export type EffectKind = keyof typeof roomEffects;
 export type RoomEffect = SignalPoint & {
-  id: string; kind: EffectKind; kinds?: EffectKind[]; at: number; copies?: number; image?: string;
+  id: string; kind: EffectKind; kinds?: EffectKind[]; at: number; copies?: number; spread?: number; image?: string;
 };
 
 export const cursorSkins = {
@@ -86,8 +86,15 @@ export const cursorLifetime = 4200;
 export const effectLifetime = 2200;
 export const effectsPerDrop = 5;
 export const activeEffectDrops = 10;
-export const maxEffectCopies = 100;
+export const maxEffectCopies = 500;
 export const defaultEffectCopies = 17;
+export const minEffectSpread = 10;
+export const defaultEffectSpread = 100;
+export const maxEffectSpread = 300;
+
+export function validEffectSpread(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= minEffectSpread && value <= maxEffectSpread;
+}
 
 export function validEffectCopies(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maxEffectCopies;

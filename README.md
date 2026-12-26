@@ -70,7 +70,9 @@ Sur une petite fenêtre, agrandis le lecteur ou utilise **Ouvrir sur Twitch**. L
 
 ## Lancer un effet au clic droit
 
-Fais un clic droit dans le salon ou sur la zone vidéo. Règle **Quantité** de 1 à 100 avec le curseur ou en saisissant un nombre. Ce choix reste en mémoire dans le navigateur.
+Fais un clic droit dans le salon ou sur la zone vidéo. Règle **Quantité** de 1 à 500 et **Dispersion** de 10 à 300 % avec les curseurs ou en saisissant les valeurs. Les deux réglages sont mémorisés dans le navigateur et transmis au salon avec chaque effet.
+
+À 100 %, les copies se répartissent sur une grande partie de l’écran, même pour une petite quantité. Diminue la dispersion pour les garder près du clic ou monte à 200 % et plus pour les faire sortir du cadre. La dispersion s’adapte aux dimensions de chaque écran. Les réglages de portée et d’intensité dans **Affichage sur mon écran** restent personnels.
 
 - Dans **Émojis**, clique sur un motif pour le lancer à cet endroit.
 - Dans **Image / GIF**, choisis un fichier, colle une image ou reprends l’image prête du calque. Vérifie l’aperçu, choisis **Éclat**, **Pluie**, **Envol** ou **Tourbillon**, puis clique sur **Lancer ici**. Le visuel reste disponible dans cet onglet tant que tu restes dans le salon. Les boutons à côté de l’aperçu permettent de le remplacer ou de le retirer.

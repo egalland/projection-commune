@@ -72,6 +72,7 @@ export const effects = sqliteTable("room_effects", {
   kind: text().$type<EffectKind>().notNull(),
   kinds: text(),
   copies: integer(),
+  spread: integer(),
   image: text(),
   zone: text().$type<SignalZone>().notNull(),
   x: integer().notNull(),
