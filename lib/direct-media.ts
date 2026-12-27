@@ -9,7 +9,7 @@ export function directCodec(quality: 1080 | undefined, audio: boolean) {
 export type DirectAudio = { id: number; label: string; default: boolean };
 export type DirectFile = {
   id: string; name: string; size: number; duration: number; audio: boolean;
-  audioTracks?: DirectAudio[]; subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080;
+  audioTracks?: DirectAudio[]; subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080; hdrToSdr?: boolean;
 };
 export type DirectSignal = { id: number; sender: string; type: "offer" | "answer"; sdp: string };
 export type DirectInbox = { self: string; signals: DirectSignal[] };

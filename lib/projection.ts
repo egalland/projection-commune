@@ -24,7 +24,7 @@ export type Clip = {
   disney?: StreamingVideo;
   twitch?: TwitchVideo;
   direct?: { owner: string; duration: number; audio: boolean; audioTracks?: DirectAudio[];
-    subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080 };
+    subtitles?: string[]; bitmapSubtitles?: number[]; quality?: 1080; hdrToSdr?: boolean };
 };
 export type Playback = { position: number; playing: boolean; changed: number; rate: number };
 export type Conversation = { id: string; author: string; body: string; at: number; mark?: { key: string; position: number } };

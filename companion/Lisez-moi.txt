@@ -9,6 +9,22 @@ Sur le PC Windows qui partage :
 4. Inviter l’autre personne dans le salon. Une fois la vidéo prête,
    Lecture, Pause, la barre et Vitesse du salon pilotent les deux lectures.
 
+Image partagée
+Le mode Auto convertit les vidéos HDR10 (PQ) et HLG en SDR pour tout
+le salon. La mention « HDR corrigé » confirme la conversion. Le PC
+qui partage doit disposer des filtres FFmpeg zscale et tonemap.
+
+Pour le HDR, l’assistant reprend aussi la luminosité, le contraste,
+le gamma, la saturation et la teinte du filtre d’ajustement de VLC
+s’il est activé. Les valeurs sont lues localement à la sélection du film.
+Après un changement, enregistre tes réglages dans VLC et sélectionne
+le film à nouveau. Le rendu peut varier selon l’écran.
+
+Dans « Image partagée », tu peux appliquer le filtre aussi aux vidéos
+SDR ou conserver la conversion HDR sans réglages VLC. Si un film HDR10
+est mal identifié, sélectionne-le seul avec « Forcer HDR10 + filtre VLC ».
+« Image d’origine » désactive à la fois le filtre et la conversion.
+
 Sous-titres et audio
 Les SRT du même nom ou portant un suffixe de langue (Film.fr.srt) sont
 détectés à côté de la vidéo. Si le nom diffère, sélectionne le film et le

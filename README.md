@@ -115,6 +115,19 @@ Sur le PC Windows qui partage, installe VLC, Node.js 22.18 ou supérieur, et FFm
 
 Le fichier d’origine reste sur le PC hôte. Le navigateur invité reçoit le flux en 1080p par WebRTC. Chaque participant peut choisir sa piste audio et ses sous-titres, y compris les SRT externes et les pistes intégrées aux MKV. Les étapes détaillées figurent dans le [guide de l’assistant](companion/Lisez-moi.txt).
 
+### Corriger une image HDR trop sombre
+
+Sur le PC qui partage, ferme l’ancien assistant et lance la nouvelle version depuis un dossier décompressé. Saisis son code dans **VLC direct**. L’invité garde son navigateur. La conversion nécessite les filtres FFmpeg `zscale` et `tonemap`.
+
+Dans **Image partagée**, laisse **Auto · filtre VLC sur le HDR**. Pour une vidéo HDR10 (PQ) ou HLG, l’assistant convertit le flux en SDR BT.709 et reprend la luminosité, le contraste, le gamma, la saturation et la teinte si le filtre d’ajustement est activé dans VLC. La mention **HDR corrigé** indique la conversion. Les vidéos SDR conservent leur rendu habituel.
+
+Les réglages enregistrés dans `%APPDATA%\vlc\vlcrc` sont lus localement à la sélection. Après une modification, enregistre les réglages dans VLC et sélectionne à nouveau le film. Le rendu peut varier selon l’écran et la sortie vidéo de VLC. Les autres effets de VLC ne sont pas repris.
+
+- **Filtre VLC sur HDR et SDR** applique aussi les réglages aux vidéos SDR.
+- **HDR sans filtre VLC** conserve uniquement la conversion en SDR.
+- **Forcer HDR10 + filtre VLC** sert aux fichiers PQ dont le HDR est mal signalé. Sélectionne-les séparément.
+- **Image d’origine** désactive ces traitements et fonctionne aussi avec l’ancien assistant 1080p.
+
 ## Développement local
 
 Le site utilise React, TypeScript et Vinext. Le Worker utilise Cloudflare D1 pour l’état des salons et R2 pour le partage de fichiers via le site. Utilise Node.js 22.13 ou supérieur avec npm.

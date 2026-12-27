@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -137,14 +138,73 @@ function embeddedCaptions(streams) {
   });
 }
 
-export async function inspectVideo(path, selectedSubtitles = []) {
+// VLC saves defaults as comments. On Windows the active values can be split
+// between the generic adjust module and the Direct3D filter sections.
+export function vlcAdjustments(config) {
+  const sections = new Map();
+  let section;
+  for (const raw of config.split(/\r?\n/)) {
+    const line = raw.trim();
+    const header = /^\[([^\]]+)\]/.exec(line);
+    if (header) {
+      section = new Map();
+      sections.set(header[1], section);
+      continue;
+    }
+    const option = /^(video-filter|vout|brightness|contrast|gamma|saturation|hue)=(.+)$/.exec(line);
+    if (section && option) section.set(option[1], option[2].trim());
+  }
+  const core = sections.get("core");
+  if (!core?.get("video-filter")?.split(":").some(name => /^adjust(?:\{|$)/.test(name))) return null;
+  const output = core.get("vout");
+  const modules = output === "direct3d9" ? ["d3d9_filters", "adjust"]
+    : !output || output === "any" || output === "direct3d11" ? ["d3d11_filters", "adjust"] : ["adjust"];
+  function value(name, min, max, fallback = 1) {
+    for (const module of modules) {
+      const raw = sections.get(module)?.get(name);
+      if (!raw || !/^-?\d+(?:\.\d+)?$/.test(raw)) continue;
+      const number = Number(raw);
+      if (number >= min && number <= max) return number;
+    }
+    return fallback;
+  }
+  return { brightness: value("brightness", 0, 2), contrast: value("contrast", 0, 2),
+    gamma: value("gamma", 0.01, 10), saturation: value("saturation", 0, 3), hue: value("hue", -180, 180, 0) };
+}
+
+async function savedAdjustments() {
+  if (!process.env.APPDATA) return null;
+  const path = join(process.env.APPDATA, "vlc", "vlcrc");
+  const config = await readFile(path, "utf8").catch(() => "");
+  return vlcAdjustments(config);
+}
+
+export function pictureSettings(stream, mode = "auto", adjustments = null) {
+  // Neither 10-bit video nor BT.2020 alone identifies HDR.
+  const transfer = mode === "original" ? null : mode === "pq" ? "smpte2084"
+    : ["smpte2084", "arib-std-b67"].includes(stream.color_transfer) ? stream.color_transfer : null;
+  const hdr = transfer && {
+    transfer,
+    matrix: ["bt709", "bt2020c"].includes(stream.color_space) ? stream.color_space : "bt2020nc",
+    primaries: stream.color_primaries === "bt709" ? "bt709" : "bt2020",
+    range: stream.color_range === "pc" ? "full" : "limited",
+  };
+  const adjust = mode === "all" || (hdr && mode !== "neutral") ? adjustments : null;
+  return { hdr, adjust };
+}
+
+export async function inspectVideo(path, selectedSubtitles = [], mode = "auto", adjustments = null) {
   const size = (await stat(path)).size;
   if (!size) throw new Error("Le fichier est vide.");
   const output = await run(ffprobe, ["-v", "error", "-show_entries",
-    "format=duration:stream=index,codec_type,codec_name,channels:stream_disposition=default,forced,hearing_impaired:stream_tags=language,title", "-of", "json", path]);
+    "format=duration:stream=index,codec_type,codec_name,channels,color_transfer,color_primaries,color_space,color_range:" +
+    "stream_disposition=default,forced,hearing_impaired,attached_pic,timed_thumbnails,still_image:stream_tags=language,title", "-of", "json", path]);
   const data = JSON.parse(output.toString());
   const duration = Number(data.format?.duration);
-  if (!Number.isFinite(duration) || duration <= 0 || !data.streams?.some((stream) => stream.codec_type === "video")) {
+  // Match FFmpeg's 0:V:0, including when a cover precedes the movie.
+  const video = data.streams?.find(s => s.codec_type === "video" && !s.disposition?.attached_pic &&
+    !s.disposition?.timed_thumbnails && !s.disposition?.still_image);
+  if (!Number.isFinite(duration) || duration <= 0 || !video) {
     throw new Error("Ce fichier ne contient pas une piste vidéo lisible.");
   }
   const audioTracks = data.streams.filter((stream) => stream.codec_type === "audio").map((stream, id) => {
@@ -155,11 +215,19 @@ export async function inspectVideo(path, selectedSubtitles = []) {
   });
   const captions = [...embeddedCaptions(data.streams), ...await findSubtitles(path, selectedSubtitles)].slice(0, 64);
   return { id: randomBytes(16).toString("hex"), name: basename(path).slice(0, 150), duration, size,
+    picture: pictureSettings(video, mode, adjustments),
     quality: 1080, audio: audioTracks.length > 0, audioTracks, subtitles: captions.map(({ label }) => label),
     bitmapSubtitles: captions.flatMap((track, index) => track.kind === "bitmap" ? [index] : []), captions, path };
 }
 
-async function pickFiles() {
+export function sharedFilm(film) {
+  const { id, name, size, duration, audio, audioTracks, subtitles, bitmapSubtitles, quality, picture } = film;
+  return { id, name, size, duration, audio, subtitles, bitmapSubtitles, quality, hdrToSdr: Boolean(picture.hdr),
+    audioTracks: audioTracks.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })) };
+}
+
+async function pickFiles(mode = "auto") {
+  if (!["auto", "all", "neutral", "pq", "original"].includes(mode)) throw new Error("Choix d’image invalide.");
   if (picking) throw new Error("La fenêtre de sélection est déjà ouverte.");
   picking = true;
   try {
@@ -181,20 +249,37 @@ async function pickFiles() {
     const subtitles = picked.filter((path) => extname(path).toLowerCase() === ".srt");
     const selected = [];
     const rejected = [];
+    // Freeze the settings per selection so cached segments and all viewers agree.
+    const adjustments = ["original", "neutral"].includes(mode) ? null : await savedAdjustments();
+    let adjusted = false;
+    let missingHdrFilters = false;
     for (const path of videos.slice(0, 20)) {
       try {
         const sidecars = videos.length === 1 ? subtitles : subtitles.filter((subtitle) => matchesMovie(path, subtitle));
-        const film = await inspectVideo(path, sidecars);
+        const film = await inspectVideo(path, sidecars, mode, adjustments);
+        if (film.picture.hdr && !await supportsHdr()) {
+          missingHdrFilters = true;
+          rejected.push(basename(path));
+          continue;
+        }
         files.set(film.id, film);
-        const { path: _local, captions: _captions, ...publicFilm } = film;
-        selected.push({ ...publicFilm, audioTracks: film.audioTracks.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })) });
+        adjusted ||= Boolean(film.picture.adjust);
+        selected.push(sharedFilm(film));
       } catch {
         rejected.push(basename(path));
       }
     }
     if (!videos.length) rejected.push(...subtitles.map((path) => basename(path)));
-    return { selected, rejected };
+    return { selected, rejected, adjusted, missingHdrFilters };
   } finally { picking = false; }
+}
+
+let hdrSupport;
+function supportsHdr() {
+  return hdrSupport ??= run(ffmpeg, ["-hide_banner", "-filters"]).then(output => {
+    const names = new Set(output.toString().split(/\r?\n/).map(line => line.trim().split(/\s+/)[1]));
+    return names.has("zscale") && names.has("tonemap");
+  });
 }
 
 function getFile(id) {
@@ -246,6 +331,52 @@ async function bitmapInput(film, track) {
   return extractedBitmaps.get(key);
 }
 
+const fit = "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2";
+const pad = "pad=1920:1080:(ow-iw)/2:(oh-ih)/2";
+const hdrThreads = String(Math.min(12, availableParallelism()));
+
+function pictureArgs({ hdr, adjust }, bitmap, preroll) {
+  const filters = [];
+  const options = [];
+  if (hdr) {
+    // Downsize in 10 bits before the costly float conversion. Keep exposure
+    // fixed across segment boundaries (50 nits per unit, 4,000-nit white).
+    filters.push("fps=24:start_time=" + preroll,
+      "zscale=w='trunc(min(1920,1080*a)/2)*2':h='trunc(min(1080,1920/a)/2)*2',format=yuv420p10le",
+      "zscale=tin=" + hdr.transfer + ":min=" + hdr.matrix + ":pin=" + hdr.primaries + ":rin=" + hdr.range +
+        ":t=linear:npl=50:p=bt709,format=gbrpf32le",
+      "tonemap=tonemap=hable:desat=0:peak=80",
+      "zscale=t=bt709:m=bt709:r=limited:d=ordered,format=yuv420p");
+    options.push("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv");
+  } else {
+    filters.push(fit);
+  }
+  if (hdr || adjust) {
+    const { brightness = 1, contrast = 1, gamma = 1, saturation = 1, hue = 0 } = adjust ?? {};
+    if (hdr) {
+      // Lift shadow detail while retaining limited-range black. VLC's neutral
+      // brightness is 1, and its contrast pivots around middle grey.
+      const y = "(" + contrast + "*(gammaval(0.90)-125.5)+125.5+" + (brightness - 1) * 219 + ")";
+      const corrected = gamma === 1 ? y : "16+219*pow(clip((" + y + "-16)/219,0,1)," + 1 / gamma + ")";
+      filters.push("lutyuv=y='clip(" + corrected + "+0.5,16,235)'");
+    } else {
+      filters.push("eq=brightness=" + (brightness - 1) + ":contrast=" + contrast + ":gamma=" + gamma);
+    }
+    if (hue || saturation !== 1) filters.push("hue=h=" + hue + ":s=" + saturation);
+  }
+  filters.push(pad, "setsar=1");
+  if (!hdr) filters.push("fps=24:start_time=" + preroll);
+  if (!bitmap) {
+    return [...options, ...(hdr ? ["-filter_threads", hdrThreads] : []), "-map", "0:V:0", "-vf", filters.join(",")];
+  }
+  // Keep the subtitle clock through the preroll. Composite only after the
+  // picture is SDR so PGS/DVD colours and opacity aren't tone-mapped.
+  const graph = "[0:V:0]trim=start=" + preroll + "," + filters.join(",") + "[base];" +
+    "[1:s:0]" + fit + ",format=yuva420p," + pad + ":color=black@0,setsar=1[sub];" +
+    "[base][sub]overlay=eof_action=pass:repeatlast=0,setpts=PTS-" + preroll + "/TB[picture]";
+  return [...options, "-filter_complex_threads", hdr ? hdrThreads : "2", "-filter_complex", graph, "-map", "[picture]"];
+}
+
 export async function encodeSegment(film, number, audioId, subtitleId) {
   const start = number * segmentSeconds;
   const length = Math.min(segmentSeconds, film.duration - start);
@@ -255,11 +386,7 @@ export async function encodeSegment(film, number, audioId, subtitleId) {
   const inputStart = start - preroll;
   const decoded = bitmap ? await bitmapInput(film, bitmap) : undefined;
   const subtitleInput = decoded ? ["-itsoffset", String(decoded.offset - inputStart), "-f", "matroska", "-i", "pipe:0"] : [];
-  const filters = "scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24:start_time=0";
-  const picture = bitmap
-    ? ["-filter_complex_threads", "2", "-filter_complex",
-      "[0:V:0][1:s:0]overlay=eof_action=pass:repeatlast=0,trim=start=" + preroll + ",setpts=PTS-" + preroll + "/TB," + filters + "[picture]", "-map", "[picture]"]
-    : ["-map", "0:V:0", "-vf", filters];
+  const picture = pictureArgs(film.picture ?? {}, bitmap, preroll);
   const trimAudio = bitmap ? "atrim=start=" + preroll + ",asetpts=PTS-" + preroll + "/TB," : "";
   const audio = selectAudio(film, audioId);
   return run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(inputStart), "-i", film.path, ...subtitleInput,
@@ -409,9 +536,9 @@ const server = createServer(async (request, response) => {
     if (request.method === "GET" && url.pathname === "/status") {
       await Promise.all([run(ffmpeg, ["-version"]), run(ffprobe, ["-version"])]);
       if (!vlc) throw new Error("VLC est introuvable sur ce PC.");
-      return send(200, { ready: true, tracks: true, quality: 1080 });
+      return send(200, { ready: true, tracks: true, quality: 1080, pictureModes: true });
     }
-    if (request.method === "POST" && url.pathname === "/pick") return send(200, await pickFiles());
+    if (request.method === "POST" && url.pathname === "/pick") return send(200, await pickFiles((await json(request)).pictureMode));
     if (request.method === "GET" && url.pathname === "/segment") {
       const audio = url.searchParams.get("audio");
       const subtitle = url.searchParams.get("bitmap");
@@ -464,7 +591,7 @@ const server = createServer(async (request, response) => {
 if (import.meta.main) {
   server.listen(port, loopback, () => {
     console.log("");
-    console.log("La commune — Assistant VLC");
+    console.log("La commune — Assistant VLC · HDR et réglages d’image");
     console.log("Code de connexion : " + key);
     console.log("Saisis ce code dans La commune → VLC direct. Garde cette fenêtre ouverte.");
     console.log("");

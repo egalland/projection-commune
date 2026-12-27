@@ -317,6 +317,10 @@ button.clip-launch:not([aria-disabled]):hover .clip-copy b, button.clip-launch:n
 .dialog form button { justify-self: start; }
 .dialog .dialog-error { color: #ff9aab; }
 .dialog .invite-code { margin: 12px 0 0; }
+.dialog .vlc-download { white-space: normal; text-align: center; text-wrap: balance; }
+@media (max-width: 380px) {
+  .dialog .vlc-picture { font-size: 14px; padding-inline: 5px; }
+}
 .invite-code b { font-family: ui-monospace, monospace; color: var(--violet); padding-left: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 

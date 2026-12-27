@@ -140,6 +140,7 @@ export default function Page() {
   const [vlcHostClip, setVlcHostClip] = useState<string | null>(null);
   const [browserSound, setBrowserSound] = useState(false);
   const [vlcCode, setVlcCode] = useState("");
+  const [pictureMode, setPictureMode] = useState("auto");
   const [vlcKey, setVlcKey] = useState<string | null>(null);
   const [vlcRetry, setVlcRetry] = useState(0);
   const [directAudioChoice, setDirectAudioChoice] = useState<{ clip: string; track: number } | null>(null);
@@ -719,14 +720,20 @@ export default function Page() {
     setDialogError("");
     try {
       const response = await companionRequest("/status", key, { signal: AbortSignal.timeout(10_000) });
-      const helper = await response.json() as { quality?: number };
+      const helper = await response.json() as { quality?: number; pictureModes?: boolean };
       if (helper.quality !== 1080) throw new Error("Télécharge et relance le nouvel assistant VLC pour le 1080p et les pistes intégrées.");
+      if (!helper.pictureModes && pictureMode !== "original") {
+        throw new Error("Cet assistant ne corrige pas le HDR. Ferme-le, télécharge la nouvelle version ci-dessus et saisis son nouveau code. Pour continuer sans correction, choisis « Image d’origine ».");
+      }
       sessionStorage.setItem(vlcKeyStorage, key);
       setVlcKey(key);
-      const picked = await companionPost("/pick", key, {}, AbortSignal.timeout(310_000));
-      const { selected, rejected } = await picked.json() as { selected: DirectFile[]; rejected: string[] };
+      const picked = await companionPost("/pick", key, { pictureMode }, AbortSignal.timeout(310_000));
+      const { selected, rejected, adjusted, missingHdrFilters } = await picked.json() as {
+        selected: DirectFile[]; rejected: string[]; adjusted?: boolean; missingHdrFilters?: boolean;
+      };
+      const missingFilters = "Pour convertir le HDR, installe FFmpeg avec les filtres zscale et tonemap sur le PC qui partage.";
       if (!selected.length) {
-        if (rejected.length) setDialogError("Aucune des vidéos sélectionnées n’a pu être ouverte.");
+        if (rejected.length) setDialogError(missingHdrFilters ? missingFilters : "Aucune des vidéos sélectionnées n’a pu être ouverte.");
         return;
       }
       if (activeCode.current !== code) return;
@@ -737,8 +744,13 @@ export default function Page() {
       const end = Date.now();
       accept({ snapshot, roundTrip: end - start, offset: snapshot.now - (start + end) / 2 });
       setDialog(null);
-      setNotice(rejected.length ? "Certaines vidéos n’ont pas pu être ouvertes. Les autres sont dans le salon."
-        : selected.length === 1 ? "Vidéo en partage direct." : `${selected.length} vidéos en partage direct.`);
+      const sharing = selected.length === 1 ? "Vidéo en partage direct." : `${selected.length} vidéos en partage direct.`;
+      const hdr = selected.some(film => film.hdrToSdr);
+      const filterNotice = adjusted ? " Filtre VLC appliqué."
+        : pictureMode === "all" || (hdr && pictureMode !== "neutral") ? " Aucun réglage d’image actif enregistré dans VLC." : "";
+      setNotice(missingHdrFilters ? "Vidéos HDR ignorées. " + missingFilters
+        : rejected.length ? "Certaines vidéos n’ont pas pu être ouvertes. Les autres sont dans le salon."
+        : (hdr ? "HDR converti en SDR pour le salon." : sharing) + filterNotice);
     } catch (error) {
       setDialogError(error instanceof Error ? error.message : "Impossible de connecter VLC.");
     } finally { setBusy(false); }
@@ -823,7 +835,7 @@ export default function Page() {
           </div>
           <div className="heading-actions">
             {room && <RoomEffectButton/>}
-            <span className="source-tag">{twitch ? <><TvMinimalPlay size={20}/> {twitchLive ? "Twitch" : "Rediffusion Twitch"}</> : stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}</> : current?.file
+            <span className="source-tag">{twitch ? <><TvMinimalPlay size={20}/> {twitchLive ? "Twitch" : "Rediffusion Twitch"}</> : stream ? <><Film size={19}/> {stream.label}</> : current?.direct ? <><Film size={19}/> VLC direct{current.direct.quality === 1080 ? " · 1080p" : ""}{current.direct.hdrToSdr && " · HDR corrigé"}</> : current?.file
               ? <><Film size={19}/> Fichier partagé</> : <><TvMinimalPlay size={20}/> YouTube</>}</span>
           </div>
         </section>
@@ -1192,12 +1204,21 @@ export default function Page() {
             {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
             <button type="button" className="button primary" disabled={!playlistIds?.length || busy} onClick={() => void importPlaylist()}>{busy ? "Import…" : "Ajouter à la file"}</button>
           </> : dialog === "vlc" ? <>
-            <p>Choisis un ou plusieurs films sur ton PC. La commune transmet les passages demandés entre navigateurs, sans enregistrer le film sur le site.</p>
-            <a className="button secondary" href="/assistant-vlc-windows.zip" download>Télécharger l’assistant VLC pour Windows</a>
-            <p>Décompresse l’archive, lance l’assistant et colle son code. Les pistes du MKV et les SRT associés sont disponibles sous le lecteur.</p>
+            <p>Le film reste sur ton PC. L’assistant convertit le HDR en SDR pour tous les spectateurs et peut reprendre les réglages d’image enregistrés dans VLC.</p>
+            <a className="button secondary vlc-download" href="/assistant-vlc-windows.zip?v=hdr1" download>Télécharger l’assistant VLC pour Windows</a>
+            <p>Décompresse l’archive, lance l’assistant et colle son code.</p>
             <form onSubmit={shareFromVlc}>
               <label>Code de l’assistant<input type="password" autoComplete="off" placeholder="24 caractères" value={vlcCode}
                 onChange={(event) => setVlcCode(event.target.value)} required pattern="[A-Fa-f0-9]{24}" maxLength={24}/></label>
+              <label>Image partagée
+                <select className="vlc-picture" value={pictureMode} onChange={(event) => setPictureMode(event.target.value)} disabled={busy}>
+                  <option value="auto">Auto · filtre VLC sur le HDR</option>
+                  <option value="all">Filtre VLC sur HDR et SDR</option>
+                  <option value="neutral">HDR sans filtre VLC</option>
+                  <option value="pq">Forcer HDR10 + filtre VLC</option>
+                  <option value="original">Image d’origine</option>
+                </select>
+              </label>
               {dialogError && <p role="alert" className="dialog-error">{dialogError}</p>}
               <button type="submit" className="button primary" disabled={busy}>{busy ? "Attente de la sélection…" : "Choisir les vidéos"}</button>
             </form>

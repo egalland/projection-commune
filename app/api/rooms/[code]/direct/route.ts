@@ -38,7 +38,8 @@ function isFilm(entry: unknown): entry is DirectFile {
     (film.bitmapSubtitles === undefined || Array.isArray(film.bitmapSubtitles) && film.bitmapSubtitles.length <= 64 &&
       film.bitmapSubtitles.every((index) => typeof index === "number" && Number.isSafeInteger(index) &&
         index >= 0 && index < (film.subtitles?.length ?? 0))) &&
-    (film.quality === undefined || film.quality === 1080);
+    (film.quality === undefined || film.quality === 1080) &&
+    (film.hdrToSdr === undefined || typeof film.hdrToSdr === "boolean");
 }
 
 export async function GET(request: Request, { params }: Context) {
@@ -73,7 +74,7 @@ export async function POST(request: Request, { params }: Context) {
         key: film.id, id: film.id, title: film.name.trim(), start: 0, by: "", votes: [],
         direct: { owner: sender, duration: film.duration, audio: film.audio,
           audioTracks: film.audioTracks?.map(({ id, label, default: preferred }) => ({ id, label, default: preferred })),
-          subtitles: film.subtitles, bitmapSubtitles: film.bitmapSubtitles, quality: film.quality },
+          subtitles: film.subtitles, bitmapSubtitles: film.bitmapSubtitles, quality: film.quality, hdrToSdr: film.hdrToSdr },
       }));
       return Response.json(await updateRoom(code, token, { action: "add-direct" }, clips), { headers });
     }
